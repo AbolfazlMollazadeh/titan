@@ -44,7 +44,7 @@ cli() { # the same from the command line of root
   check 'direct tunnel with a port' panel tunnel add 0 Helsinki icmp --name flat --ports 8090=443; check 'it connects' w flat
   o=$(panel speed line --megabytes 200 --seconds 2 2>&1); grep -qE 'Download +: [0-9.]+ Mbit' <<<"$o" && ok 'speed' || bad "speed: $o"
   check 'MTU set and verified' panel mtu flat --set 1300; o=$(panel mtu flat 2>&1); grep -q 'mtu flat --set 1468' <<<"$o" && ok 'MTU check' || bad "mtu: $o"
-  o=$(panel test 'Tehran 2' Helsinki --dry); [[ $(grep -c '^  ' <<<"$o") == 15 ]] && ok 'plan names all fifteen protocols' || bad "$o"
+  o=$(panel test 'Tehran 2' Helsinki --dry); [[ $(grep -c '^  ' <<<"$o") == 16 ]] && ok 'plan names all sixteen protocols' || bad "$o"
   o=$(panel test 'Tehran 2' Helsinki --protocols tcp,udp --seconds 2 2>&1); echo "$o"; grep -q 'Best overall *: [a-z]' <<<"$o" && grep -q 'Measured 2 of 2' <<<"$o" && ok 'comparison' || bad 'comparison'
   o=$(panel test 'Tehran 2' Helsinki --protocols tcp --megabytes 5 --seconds 2 2>&1); [[ $o == *'no effect'* && $o == *'Best overall'* ]] && ok 'an old --megabytes is accepted and has no effect' || bad "$o"
   check 'history' bash -c "[ \$(TITAN_PANEL_RUN=$W/i1/prun $D/titan-panel tests | wc -l) -ge 3 ]"

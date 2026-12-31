@@ -210,7 +210,7 @@ if stage == "mixed":
 
 if stage == "ip":
     q = lambda k: k.replace("@", "%40")
-    ok("info, health, catalog and license", c.get("info")["program"] == "TITAN TUNNEL" and c.get("health")["ok"] and len(c.get("catalog")["methods"]) == 15 and c.get("license")["required"] is False)
+    ok("info, health, catalog and license", c.get("info")["program"] == "TITAN TUNNEL" and c.get("health")["ok"] and len(c.get("catalog")["methods"]) == 16 and c.get("license")["required"] is False)
     R1 = {"iran": I2, "node": F1, "transport": "reverse.tcp", "name": "slow1", "port": 7411}; p1 = c.post("plan", R1)[1]; time.sleep(1.3); ok("the same plan a second later is the same", p1["ok"] and p1["generation"] == c.post("plan", R1)[1]["generation"], p1)
     n, d = c.post("plan", {"iran": 0, "node": F1, "transport": "ip.rawtcp"}); ok("Raw TCP is planned under its own name, on a TCP port", n == 200 and d["ok"] and d["transport"] == "rawtcp" and d["port"], d)
     n, d = c.post("tunnels", {"iran": 0, "node": F1, "transport": "ip.rawtcp", "name": "rawtcp1", "ports": ["8111=443/tcp"]}); ok("Raw TCP connects", n == 200 and until(lambda: (tun("rawtcp1") or {}).get("state") == "connected"), d); ok("...and carries users", *user("tcp", "10.70.0.1", 8111)); c.post(f"tunnels/{q('rawtcp1')}/delete")

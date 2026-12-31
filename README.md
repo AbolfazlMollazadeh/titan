@@ -44,7 +44,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 پورت‌های سرور ایران را از داخل یک تانل به سرور خارج می‌رساند. یک سرور ایران پنل وب دارد؛ بقیهٔ سرورها (خارج یا ایران) فقط یک نود سبک دارند و از همان پنل کنترل می‌شوند. ساخت تانل، پورت‌ها، تست‌ها و لاگ‌ها همه در پنل است.
 
 * **فالبک خودکار:** اگر پروتکل اصلی قطع شود یا زیاد پکت گم کند، کاربرهای تازه خودکار از پروتکل بعدی می‌روند؛ مثلاً TCP، بعد HEKATON، بعد WS.
-* **اصلاح خطا:** در TITAN UDP و VIP بخشی از بسته‌های گم‌شده بدون ارسال دوباره بازسازی می‌شود.
+* **اصلاح خطا:** در TITAN UDP، Spoof و VIP بخشی از بسته‌های گم‌شده بدون ارسال دوباره بازسازی می‌شود.
 * **بالانسر:** یک پورت روی چند تانل، بر اساس کیفیت، پکت‌لاست یا سرعت.
 * **پیدا کردن بهترین تانل:** خودکار، از روی سخت‌افزار دو سرور و تست واقعی روی خط خودتان، برای کار روزمره، دانلود، بازی و تماس، یا سرور ضعیف.
 * **تست واقعی از داخل پنل:** مقایسهٔ پروتکل‌ها بین دو سرور خودتان، تست سرعت و پیدا کردن گلوگاه.
@@ -55,7 +55,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 | دسته | پروتکل‌ها | رمزنگاری |
 |---|---|---|
 | **Reverse**: سرور خارج به ایران وصل می‌شود | TCP، WS، HEKATON | دارد، TLS 1.3 دوطرفه |
-| **Direct**: هر دو سرور به هم دسترسی دارند | TITAN UDP، Raw TCP، ESP | دارد، AES-256-GCM |
+| **Direct**: هر دو سرور به هم دسترسی دارند | TITAN UDP، Raw TCP، ESP، Spoof | دارد، AES-256-GCM |
 | | IPIP، GRE، ICMP | **ندارد** |
 | **VIP**: یک موتور با شش شکل بسته | UDP، TCP، ICMP، GRE، IPIP، Bare IP | دارد، با الگوریتم انتخابی؛ قابل خاموش‌کردن |
 
@@ -156,7 +156,7 @@ titan uninstall                    # asks first / اول می‌پرسد
 
 ## محدودیت‌های مهم
 
-* VIP، TITAN UDP و Raw TCP فقط بین دو سرور TITAN کار می‌کنند.
+* VIP، TITAN UDP، Raw TCP و Spoof فقط بین دو سرور TITAN کار می‌کنند. Spoof به آدرس‌های جعلی هر دو سرور نیاز دارد و هر دو ارائه‌دهنده باید بستهٔ اسپوف‌شده را بیرون بدهند.
 * ترافیک رمز می‌شود ولی **پنهان نمی‌شود**؛ ادعایی دربارهٔ شناسایی‌نشدن وجود ندارد.
 * IPIP، GRE و ICMP رمزنگاری ندارند؛ فقط برای ترافیکی که خودش رمز شده است.
 * بررسی امنیتی مستقل انجام نشده و فایل‌ها چک‌سام دارند، نه امضا.
@@ -176,7 +176,7 @@ titan uninstall                    # asks first / اول می‌پرسد
 TITAN carries the ports of a server in Iran through a tunnel to a foreign server. One Iran server has the web panel; all other servers, foreign or in Iran, run a lightweight node and are controlled from that panel. Tunnels, ports, tests and logs are all in the panel.
 
 * **Fallback:** if the main protocol is cut off or loses too many packets, new users go over the next one by themselves, for example TCP, then HEKATON, then WS.
-* **Error correction:** TITAN UDP and VIP rebuild part of the lost packets without sending them again.
+* **Error correction:** TITAN UDP, Spoof and VIP rebuild part of the lost packets without sending them again.
 * **Balancer:** one port over several tunnels, by quality, loss or speed.
 * **Finds the best tunnel:** by itself, from the hardware of both servers and real tests on your own line, for everyday use, downloads, games and calls, or a small server.
 * **Real tests in the panel:** compare the protocols between your own two servers, test the speed, find the bottleneck.
@@ -187,7 +187,7 @@ TITAN carries the ports of a server in Iran through a tunnel to a foreign server
 | Category | Protocols | Runs in | Encrypted |
 |---|---|---|---|
 | **Reverse**: the foreign server calls Iran | TCP, WS, HEKATON | TITAN | Yes, mutual TLS 1.3 |
-| **Direct**: both servers reach each other | TITAN UDP, Raw TCP | TITAN | Yes, Noise and AES-256-GCM |
+| **Direct**: both servers reach each other | TITAN UDP, Raw TCP, Spoof | TITAN | Yes, Noise and AES-256-GCM |
 | | ESP | Linux kernel | Yes, IPsec with AES-256-GCM |
 | | IPIP, GRE, ICMP | kernel, kernel, TITAN | **No** |
 | **VIP**: one engine, six packet profiles | UDP, TCP, ICMP, GRE, IPIP, Bare IP | TITAN | Yes, cipher of your choice; can be switched off |
@@ -280,7 +280,7 @@ Tell the result, good or bad, in [Issues](https://github.com/AbolfazlMollazadeh/
 
 ## Important limits
 
-* VIP, TITAN UDP and Raw TCP work between two TITAN servers only.
+* VIP, TITAN UDP, Raw TCP and Spoof work between two TITAN servers only. Spoof needs the forged addresses of both ends, and both providers must let spoofed packets out.
 * Traffic is encrypted, **not hidden**; no claim is made that it cannot be recognised.
 * IPIP, GRE and ICMP are not encrypted; use them only for traffic that already is.
 * No external security audit; archives have checksums, no signatures.

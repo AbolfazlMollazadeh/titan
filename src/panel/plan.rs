@@ -370,6 +370,35 @@ pub async fn plan(app: &Arc<App>, w: &Want) -> std::result::Result<Plan, Refusal
         );
         problem("transport", iran, text, Value::Null);
     }
+    if t == Transport::Spoof {
+        // What one end claims, the other must expect, or no packet is ever taken.
+        let list = |settings: &[(String, String)], key: &str| {
+            settings.iter().find(|(k, _)| k == key).and_then(|(_, v)| titan_core::options::parse_spoof_ips(v).ok()).map(
+                |mut v| {
+                    v.sort();
+                    v
+                },
+            )
+        };
+        let (is, ip) = (list(&w.iran_settings, "spoof_ips"), list(&w.iran_settings, "peer_spoof_ips"));
+        let (fs, fp) = (list(&w.foreign_settings, "spoof_ips"), list(&w.foreign_settings, "peer_spoof_ips"));
+        if is.is_some() && fp.is_some() && is != fp {
+            problem(
+                "settings",
+                iran,
+                "the forged addresses of the Iran server are not the peer addresses of the foreign server".into(),
+                Value::Null,
+            );
+        }
+        if fs.is_some() && ip.is_some() && fs != ip {
+            problem(
+                "settings",
+                foreign,
+                "the forged addresses of the foreign server are not the peer addresses of the Iran server".into(),
+                Value::Null,
+            );
+        }
+    }
     let halves = halves(w, t, &name, port, (a, b), key, inner, waits, [&pi["route"]["local"], &pf["route"]["local"]])?;
     // The engines have the last word: they say what each half would really use.
     let mut effective = json!({});

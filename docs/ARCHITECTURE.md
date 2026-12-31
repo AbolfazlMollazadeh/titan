@@ -29,8 +29,8 @@ jittered backoff (0.5-30 s).
 
 | File | Role |
 |---|---|
-| `plane/raw.rs` | outer packets of the VIP profiles ICMP, IPIP, TCP, GRE and Bare IP: headers, packet filter of each worker |
-| `catalog.rs` | the nine methods and the six VIP profiles: identity, name, stored word, protection, why one is not available. Engine, panel, command line and tests read it |
+| `plane/raw.rs` | outer packets of the VIP profiles ICMP, IPIP, TCP, GRE and Bare IP, and of Spoof: headers, packet filter of each worker |
+| `catalog.rs` | the nine methods, the six VIP profiles and Spoof: identity, name, stored word, protection, why one is not available. Engine, panel, command line and tests read it |
 | `options.rs` | settings of IP tunnels, the source pool, which method takes which setting |
 | `plane/` | packets of TITAN UDP and ICMP: queues, joining and cutting (GSO), sessions, SOCKS5; `esp.rs`: keys for the kernel |
 | `forward.rs`, `forward/` | forwarded ports of IP tunnels, three engines |

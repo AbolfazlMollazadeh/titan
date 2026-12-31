@@ -1,4 +1,4 @@
-//! IP tunnels whose packets pass through TITAN: TITAN UDP, Raw TCP, ICMP and the VIP profiles. ESP uses the session
+//! IP tunnels whose packets pass through TITAN: TITAN UDP, Raw TCP, ICMP, Spoof and the VIP profiles. ESP uses the session
 //! part of it and leaves the packets to the kernel.
 //!
 //! Each worker owns one queue of the TUN device and one socket, with one thread for each
@@ -1031,7 +1031,7 @@ impl Worker {
 
 /// Methods whose packets can get lost one by one and carry the numbers of a session.
 fn repairs(t: Transport) -> bool {
-    t == Transport::Udp || t.is_vip()
+    matches!(t, Transport::Udp | Transport::Spoof) || t.is_vip()
 }
 
 fn icmp_head(p: &mut [u8], requester: bool, id: u16, seq: u16) {

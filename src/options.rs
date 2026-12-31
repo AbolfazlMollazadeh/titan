@@ -6,7 +6,7 @@ use crate::config::{Role, Secret, Transport, Tunnel};
 use crate::status::Level;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 
 /// Which end waits and which one calls. Says nothing about where the server stands.
@@ -343,6 +343,66 @@ impl Vip {
     }
 }
 
+/// Settings of a Spoof tunnel: the addresses each end claims, as in spoof-tunnel.
+///
+/// Both servers must be able to send packets with a forged source address, and each
+/// must know the addresses the other claims: what one end puts in `source_ips`, the
+/// other puts in `peer_ips`. Several addresses are used in turn, one per packet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Spoof {
+    /// Source addresses this end forges, in turn.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub source_ips: Vec<Ipv4Addr>,
+    /// Forged source addresses of the other end; packets from anywhere else are dropped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub peer_ips: Vec<Ipv4Addr>,
+    /// UDP source port of the forged packets; 0 = the tunnel port.
+    #[serde(skip_serializing_if = "is_default")]
+    pub source_port: u16,
+}
+/// Most forged addresses of one end; the packet filter names each of them.
+pub const MAX_SPOOF_IPS: usize = 64;
+/// The list as people type it: separated by commas or blanks, `#` starts a remark.
+pub fn parse_spoof_ips(text: &str) -> Result<Vec<Ipv4Addr>, String> {
+    let mut v: Vec<Ipv4Addr> = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default();
+        for w in line.split([',', ' ', '\t', ';']).filter(|w| !w.is_empty() && *w != "none") {
+            let ip: Ipv4Addr = w.parse().map_err(|_| format!("'{w}' is not an IPv4 address"))?;
+            if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() || ip.is_broadcast() {
+                return Err(format!("{ip} cannot be a forged source address"));
+            }
+            if v.contains(&ip) {
+                return Err(format!("{ip} is in the list twice"));
+            }
+            v.push(ip);
+        }
+    }
+    if v.len() > MAX_SPOOF_IPS {
+        return Err(format!("at most {MAX_SPOOF_IPS} forged addresses of one end"));
+    }
+    Ok(v)
+}
+impl Spoof {
+    fn validate(&self) -> Result<(), String> {
+        for (key, ips) in [("spoof_ips", &self.source_ips), ("peer_spoof_ips", &self.peer_ips)] {
+            if ips.is_empty() {
+                return Err(format!(
+                    "Spoof needs {key}: the forged source addresses of {} end, comma separated",
+                    if key == "spoof_ips" { "this" } else { "the other" }
+                ));
+            }
+            // The same rules as the parser, for addresses that came from a file.
+            let text = ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+            if parse_spoof_ips(&text)? != *ips {
+                return Err(format!("{key} holds an address that cannot be forged"));
+            }
+        }
+        Ok(())
+    }
+}
+
 pub const MAX_WORKERS: u16 = 128;
 pub const MAX_BUSY_POLL: u32 = 100_000;
 pub const MAX_POOL: usize = 1024;
@@ -391,6 +451,9 @@ pub struct Options {
     /// Settings of the VIP profiles.
     #[serde(skip_serializing_if = "is_default")]
     pub vip: Vip,
+    /// Settings of a Spoof tunnel.
+    #[serde(skip_serializing_if = "is_default")]
+    pub spoof: Spoof,
     /// Own addresses of this server that may be the source. In a list of its own.
     #[serde(skip)]
     pub pool: Vec<IpAddr>,
@@ -402,7 +465,7 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 /// The number that stands for a method in the IP header.
 pub fn protocol(t: Transport) -> Option<u8> {
     Some(match t {
-        Transport::Udp | Transport::VipUdp => 17,
+        Transport::Udp | Transport::VipUdp | Transport::Spoof => 17,
         Transport::Rawtcp | Transport::VipTcp => 6,
         Transport::Esp => 50,
         Transport::Ipip | Transport::VipIpip => 4,
@@ -480,8 +543,24 @@ impl Options {
         } else if self.vip != Vip::default() {
             return Err("these settings belong to VIP tunnels".into());
         }
-        if self.error_correction != Correction::default() && k != Transport::Udp && !k.is_vip() {
-            return Err(format!("{name} has no error correction; TITAN UDP and VIP have"));
+        if k == Transport::Spoof {
+            self.spoof.validate()?;
+            if !self.pool.is_empty() {
+                return Err("a Spoof tunnel forges its source addresses (spoof_ips): empty the IP pool".into());
+            }
+            if let Some(d) = &t.direct
+                && d.remote.is_unspecified()
+            {
+                return Err("Spoof needs the real address of the other server as its peer".into());
+            }
+        } else if self.spoof != Spoof::default() {
+            return Err("spoof_ips, peer_spoof_ips and spoof_port belong to Spoof tunnels".into());
+        }
+        if self.error_correction != Correction::default()
+            && !matches!(k, Transport::Udp | Transport::Spoof)
+            && !k.is_vip()
+        {
+            return Err(format!("{name} has no error correction; TITAN UDP, Spoof and VIP have"));
         }
         if let Some(n) = &self.interface
             && !valid_interface(n)
@@ -508,6 +587,12 @@ impl Options {
                 "proto_override: {name} always is IP protocol {}; other numbers would only break it",
                 protocol(k).unwrap_or(0)
             ));
+        }
+        if self.learn_peer && k == Transport::Spoof {
+            return Err(
+                "learn_peer does not fit Spoof: the other server is reached at its real address and answers from forged ones, so both stay fixed"
+                    .into(),
+            );
         }
         if self.learn_peer && !session {
             return Err(format!(
@@ -599,6 +684,42 @@ mod tests {
         assert!(o.choose(&own, 0).unwrap_err().contains("not an address"));
         assert!(Options { source: 0, ..o }.choose(&[], 0).is_err());
         assert_eq!(Options::default().choose(&own, 0).unwrap(), None);
+    }
+    #[test]
+    fn spoof_needs_the_forged_addresses_of_both_ends() {
+        let mut t = direct(Transport::Spoof, "192.0.2.1", "192.0.2.2", "10.1.0.1/30", "10.1.0.2");
+        t.direct.as_mut().unwrap().local = None;
+        assert!(Options::default().validate(&t).unwrap_err().contains("spoof_ips"));
+        let good = Spoof {
+            source_ips: parse_spoof_ips("198.51.100.1, 198.51.100.2").unwrap(),
+            peer_ips: parse_spoof_ips("203.0.113.9").unwrap(),
+            source_port: 443,
+        };
+        assert!(Options { spoof: good.clone(), ..Options::default() }.validate(&t).is_ok());
+        // The same settings on another protocol, a pool and learn_peer are refused.
+        let udp = direct(Transport::Udp, "192.0.2.1", "192.0.2.2", "10.1.0.1/30", "10.1.0.2");
+        assert!(Options { spoof: good.clone(), ..Options::default() }.validate(&udp).is_err());
+        let pooled = Options { spoof: good.clone(), pool: vec!["192.0.2.1".parse().unwrap()], ..Options::default() };
+        assert!(pooled.validate(&t).unwrap_err().contains("IP pool"));
+        let learn = Options { spoof: good, learn_peer: true, side: Some(Side::Server), ..Options::default() };
+        assert!(learn.validate(&t).unwrap_err().contains("learn_peer"));
+        for bad in ["127.0.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "198.51.100.1,198.51.100.1", "x"] {
+            assert!(parse_spoof_ips(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_spoof_ips("198.51.100.1 # spare\n198.51.100.2").unwrap().len(), 2);
+        // Stored and read back as they were.
+        let text = toml::to_string(&Options {
+            spoof: Spoof {
+                source_ips: vec!["198.51.100.1".parse().unwrap()],
+                peer_ips: vec!["203.0.113.9".parse().unwrap()],
+                source_port: 443,
+            },
+            ..Options::default()
+        })
+        .unwrap();
+        let back: Options = toml::from_str(&text).unwrap();
+        assert_eq!(back.spoof.source_port, 443);
+        assert_eq!(back.spoof.peer_ips[0].to_string(), "203.0.113.9");
     }
     #[test]
     fn only_settings_that_do_something_are_taken() {

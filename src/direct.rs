@@ -242,7 +242,11 @@ pub async fn prepare(t: &Tunnel, d: &Direct, st: &Status) -> Result<Prepared, St
         options: &t.options,
         side: t.side(),
         // Raw profiles sign the address they send from.
-        local: (d.local.is_some() || !t.options.pool.is_empty() || t.transport.is_vip()).then_some(local),
+        local: (d.local.is_some()
+            || !t.options.pool.is_empty()
+            || t.transport.is_vip()
+            || t.transport == Transport::Spoof)
+            .then_some(local),
         remote: d.remote,
         port: d.wireguard.as_ref().map_or(0, |k| k.port),
         ttl: d.ttl,
@@ -636,6 +640,7 @@ async fn carry(
         to,
         method: match t.transport {
             Transport::Rawtcp => b'T',
+            Transport::Spoof => b'S',
             // Small letters are the profiles of VIP.
             Transport::VipIcmp => b'i',
             Transport::VipIpip => b'p',

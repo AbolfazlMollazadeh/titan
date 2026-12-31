@@ -1264,8 +1264,10 @@ impl Engine {
 
     fn used(t: &Tunnel) -> Vec<(bool, u16)> {
         let mut v: Vec<_> = t.mappings().unwrap_or_default().iter().map(|m| (m.udp, m.listen)).collect();
-        // The client of TITAN UDP and ESP takes any free port.
-        let has = matches!(t.transport, Transport::Wireguard | Transport::VipTcp) || t.side() == Side::Server;
+        // The client of TITAN UDP and ESP takes any free port. Spoof holds its port at
+        // both ends, where the forged packets arrive.
+        let has = matches!(t.transport, Transport::Wireguard | Transport::VipTcp | Transport::Spoof)
+            || t.side() == Side::Server;
         v.extend(
             t.direct
                 .as_ref()

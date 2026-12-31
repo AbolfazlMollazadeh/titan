@@ -9,7 +9,7 @@ removes TITAN. The commands below are what the engine offers to the panel, to sc
     titan create --transport reverse.tcp --role iran --port 7000 --forward 443,8443
     titan create --transport reverse.tcp --role foreign --server 203.0.113.2 --port 7000 --token -
 
-`ip.udp ip.esp ip.ipip ip.gre ip.rawtcp ip.icmp reverse.tcp reverse.ws reverse.hekaton`. `ip.rawtcp` (IP tunnel) and `reverse.tcp` are two different methods and never stand in for each other.
+`ip.udp ip.esp ip.ipip ip.gre ip.rawtcp ip.icmp reverse.tcp reverse.ws reverse.hekaton`, the VIP profiles `vip.udp vip.tcp vip.icmp vip.gre vip.ipip vip.bip`, and `ip.spoof`. `ip.rawtcp` (IP tunnel) and `reverse.tcp` are two different methods and never stand in for each other.
 The names `gre`, `ipip`, `icmp`, `tcp`, `wss` and `hekaton` of older versions mean the same methods as before; `tcp` always is the reverse protocol.
 Protocols of older versions cannot be created any more; `list`, `start`, `stop`, `set`, `backup` and so on work with existing ones.
 
@@ -105,6 +105,9 @@ A change that fails to apply restores the previous settings.
 | `proto_override` | 0, or the number the method has anyway. Others are refused |
 | `nic` | network interface towards the peer; default: the routing table |
 | `learn_peer` | TITAN UDP and ESP, server: follow the client to a new address after it has proven its identity |
+| `spoof_ips`, `peer_spoof_ips` | Spoof only, both required: the forged source addresses of this end and of the other end, comma separated (several are used in turn). What one end puts in `spoof_ips`, the other puts in `peer_spoof_ips` |
+| `spoof_port` | Spoof only: UDP source port of the forged packets; `auto` = the tunnel port |
+| `error_correction` | TITAN UDP, Spoof and VIP: `auto`, `strong` or `off` |
 | `engine` | who forwards the ports: `titan`, `nftables` or `haproxy`. Set it on both ends |
 | `flow_offload` | with nftables: use the kernel's flow table |
 | `key`, `ttl` | GRE key or ICMP identifier; TTL of outer packets |
@@ -119,6 +122,14 @@ A change that fails to apply restores the previous settings.
 
     titan create --transport vip.tcp --role iran --remote 198.51.100.2 --forward 443
     titan create --transport vip.tcp --role foreign --remote 203.0.113.2 --token -
+
+Spoof, with the forged addresses of both ends (Iran claims 198.51.100.1, the foreign
+server claims 203.0.113.9; both providers must let spoofed packets out):
+
+    titan create --transport ip.spoof --role iran --remote 203.0.113.2 --forward 443 \
+        --set spoof_ips=198.51.100.1 --set peer_spoof_ips=203.0.113.9 --set spoof_port=443
+    titan create --transport ip.spoof --role foreign --remote 198.51.100.2 --token - \
+        --set spoof_ips=203.0.113.9 --set peer_spoof_ips=198.51.100.1 --set spoof_port=443
 
 A setting a method cannot use is refused with the reason, not stored and ignored.
 

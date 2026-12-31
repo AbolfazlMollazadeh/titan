@@ -61,9 +61,13 @@ pub enum Transport {
     VipTcp,
     VipGre,
     VipBip,
+    /// Spoof: TITAN UDP's sealed packets in UDP datagrams whose source address is
+    /// forged, mutually, as in ParsaKSH/spoof-tunnel. The real peer address is the
+    /// destination; the addresses it claims are configured on both ends.
+    Spoof,
 }
 impl Transport {
-    pub const ALL: [(Transport, &'static str); 30] = [
+    pub const ALL: [(Transport, &'static str); 31] = [
         (Transport::Gre, "gre"),
         (Transport::Gre6, "gre6"),
         (Transport::Ipip, "ipip"),
@@ -94,6 +98,7 @@ impl Transport {
         (Transport::VipTcp, "viptcp"),
         (Transport::VipGre, "vipgre"),
         (Transport::VipBip, "vipbip"),
+        (Transport::Spoof, "spoof"),
     ];
     pub fn name(self) -> &'static str {
         Self::ALL.iter().find(|(t, _)| *t == self).map_or("?", |(_, n)| n)
@@ -118,11 +123,11 @@ impl Transport {
     }
     /// Its packets pass through TITAN's workers.
     pub fn is_plane(self) -> bool {
-        self.is_vip() || matches!(self, Self::Udp | Self::Rawtcp | Self::Icmp)
+        self.is_vip() || matches!(self, Self::Udp | Self::Rawtcp | Self::Icmp | Self::Spoof)
     }
     /// The two ends prove to each other who they are.
     pub fn has_session(self) -> bool {
-        self.is_vip() || matches!(self, Self::Udp | Self::Rawtcp | Self::Esp)
+        self.is_vip() || matches!(self, Self::Udp | Self::Rawtcp | Self::Esp | Self::Spoof)
     }
     /// Links wait ready and carry one user connection each.
     pub fn pooled(self) -> bool {
@@ -138,7 +143,7 @@ impl Transport {
     }
     /// Direct, but with keys that one end makes for both.
     pub fn paired(self) -> bool {
-        self.is_vip() || matches!(self, Self::Wireguard | Self::Udp | Self::Esp | Self::Rawtcp)
+        self.is_vip() || matches!(self, Self::Wireguard | Self::Udp | Self::Esp | Self::Rawtcp | Self::Spoof)
     }
     /// Direct: whether its port is one of this protocol. Profiles without ports use the
     /// number to tell tunnels apart; it blocks nothing.
@@ -163,7 +168,7 @@ impl Transport {
     }
     /// The port a direct tunnel gets when none is chosen.
     pub fn usual_port(self) -> Option<u16> {
-        self.udp_port().or((self.is_vip() || self == Self::Rawtcp).then_some(51820))
+        self.udp_port().or((self.is_vip() || matches!(self, Self::Rawtcp | Self::Spoof)).then_some(51820))
     }
     pub fn is_quic(self) -> bool {
         matches!(self, Self::Raptor | Self::Quic)
@@ -195,7 +200,14 @@ impl Transport {
         self.is_vip()
             || matches!(
                 self,
-                Self::Hekaton | Self::Raptor | Self::Icmp | Self::Eoip | Self::Udp | Self::Esp | Self::Rawtcp
+                Self::Hekaton
+                    | Self::Raptor
+                    | Self::Icmp
+                    | Self::Eoip
+                    | Self::Udp
+                    | Self::Esp
+                    | Self::Rawtcp
+                    | Self::Spoof
             )
     }
     /// Bytes on the wire per byte of payload, for limits: headers, acknowledgements, and
@@ -219,7 +231,7 @@ impl Transport {
             Self::Icmp => 20 + 8 + 4,
             Self::Eoip => 20 + 8 + 14,
             Self::Vxlan | Self::Geneve => 20 + 8 + 8 + 14,
-            Self::Wireguard | Self::Udp | Self::VipUdp => 20 + 8 + 32,
+            Self::Wireguard | Self::Udp | Self::VipUdp | Self::Spoof => 20 + 8 + 32,
             // Outer header, header of the profile, and what the session adds.
             Self::VipIcmp => 20 + 12 + 32,
             Self::VipIpip | Self::VipBip => 20 + 4 + 32,
@@ -783,6 +795,9 @@ impl Tunnel {
                     };
                 }
                 "proto_override" => o.protocol = if auto { 0 } else { num(key, v)? },
+                "spoof_ips" => o.spoof.source_ips = crate::options::parse_spoof_ips(value)?,
+                "peer_spoof_ips" => o.spoof.peer_ips = crate::options::parse_spoof_ips(value)?,
+                "spoof_port" => o.spoof.source_port = if auto { 0 } else { num(key, v)? },
                 "nic" | "interface" => o.nic = if auto { None } else { Some(v.into()) },
                 "error_correction" => o.error_correction = if auto { Default::default() } else { v.parse()? },
                 "learn_peer" => o.learn_peer = num(key, v)?,
@@ -940,10 +955,19 @@ impl Tunnel {
             v.push(("busy_poll_us", num(o.busy_poll_us, "off")));
             v.push(("offload", (!o.no_offload).to_string()));
         }
-        if t == Transport::Udp || t.is_vip() {
+        if t == Transport::Udp || t == Transport::Spoof || t.is_vip() {
             v.push(("error_correction", o.error_correction.name().into()));
         }
-        if t.has_session() && self.side() == Side::Server {
+        if t == Transport::Spoof {
+            let list = |ips: &[std::net::Ipv4Addr]| ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+            v.push(("spoof_ips", list(&o.spoof.source_ips)));
+            v.push(("peer_spoof_ips", list(&o.spoof.peer_ips)));
+            v.push((
+                "spoof_port",
+                if o.spoof.source_port == 0 { "auto".into() } else { o.spoof.source_port.to_string() },
+            ));
+        }
+        if t.has_session() && t != Transport::Spoof && self.side() == Side::Server {
             v.push(("learn_peer", o.learn_peer.to_string()));
         }
         if t == Transport::Udp && self.side() == Side::Client {
@@ -1148,6 +1172,19 @@ pub mod tests {
         s.remove("x-1").unwrap();
         assert!(!Store::relay_path(&s.dir, "x-1").exists());
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn spoof_settings_are_editable() {
+        let mut t = direct(Transport::Spoof, "192.0.2.1", "192.0.2.2", "10.9.0.1/30", "10.9.0.2");
+        t.apply("spoof_ips", "198.51.100.1,198.51.100.2").unwrap();
+        t.apply("peer_spoof_ips", "203.0.113.9").unwrap();
+        t.apply("spoof_port", "443").unwrap();
+        let shown: std::collections::HashMap<_, _> = t.settings().into_iter().collect();
+        assert_eq!(shown["spoof_ips"], "198.51.100.1,198.51.100.2");
+        assert_eq!(shown["peer_spoof_ips"], "203.0.113.9");
+        assert_eq!(shown["spoof_port"], "443");
+        assert_eq!("spoof".parse::<Transport>().unwrap(), Transport::Spoof);
+        assert_eq!(Transport::Spoof.name(), "spoof");
     }
     #[test]
     fn names() {

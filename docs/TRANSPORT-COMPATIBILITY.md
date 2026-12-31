@@ -2,7 +2,7 @@
 
 **Every method works between two TITAN servers.** GRE and IPIP are the standard formats of the Linux kernel and also work with iproute2, GRE with RouterOS as well. No compatibility with another tunnel product is claimed or was tested.
 
-TITAN sends only from addresses that belong to the server. ESP is real IPsec, Raw TCP is real TCP connections; nothing imitates another protocol. A tunnel is called Connected only after data has passed both ways.
+Except for Spoof, TITAN sends only from addresses that belong to the server. ESP is real IPsec, Raw TCP is real TCP connections. Spoof, after ParsaKSH/spoof-tunnel, forges the source address of its UDP packets, mutually, to the real address of the other server. A tunnel is called Connected only after data has passed both ways.
 
 ## What each method is
 
@@ -14,6 +14,7 @@ TITAN sends only from addresses that belong to the server. ESP is real IPsec, Ra
 | IPIP | IP protocol 4 | RFC 2003 | outer address only | none | kernel |
 | GRE | IP protocol 47 | RFC 2784, optional key RFC 2890 | outer address only | none; the key is a number, not a password | kernel |
 | ICMP | echo request and reply | 12 byte header, packet | outer address, number | checksum against damage only | TITAN |
+| Spoof | UDP, one port, forged source addresses | the packets of TITAN UDP | static key and pre-shared key, both ends; packets are taken only from the configured forged addresses | as TITAN UDP | TITAN |
 
 **Why GRE itself can be fast and a port through it slower.** Packets routed through GRE never leave the kernel. A forwarded port with the TITAN engine ends the user's TCP connection on the Iran
 server, copies the data through a program there and through another one on the foreign server. That copying, not GRE, is then the limit. With nftables the ports stay in the kernel as well.
