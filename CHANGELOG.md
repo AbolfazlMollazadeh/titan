@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.11 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* The experimental Direct protocol can now also be created from the command line
+  (`titan create`); it checks the settings and prints the matching command for the
+  other server.
+* A node that already belongs to a panel is no longer silently taken over when a
+  join command from another panel is run on it; moving it on purpose needs
+  `--force`. Rejoining the same panel keeps its identity.
+* A temporary lockout after failed node connections is cleared once the node is
+  recognised, and dropped node connections are written to the panel log.
+* In the panel, the Advanced section of a new tunnel is collapsed by default.
+* *Find the best tunnel*, as in 0.1.10.
+
 ## 0.1.10 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * The experimental Direct protocol gained more packet shapes, chosen in the panel.

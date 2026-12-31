@@ -2,6 +2,7 @@
 //! TITAN TUNNEL - single executable: engine, management CLI and menu launcher.
 mod more;
 use titan_core::ctl::{config_dir, run_dir};
+use titan_core::options::{SpoofMethod, parse_spoof_ips};
 use titan_core::*;
 
 use serde_json::{Map, Value, json};
@@ -18,6 +19,9 @@ Usage: titan [COMMAND]
   list | status NAME           show tunnels (--json for machine output)
   methods                      all protocols (Reverse, Direct, VIP), and which of them work on this server
   create OPTIONS               create a tunnel (see docs/CLI.md); --dry only shows what would be used
+                               Spoof: titan create --transport ip.spoof --role iran --remote PEER_IP --forward 443 \\
+                                 --set spoof_ips=IP --set peer_spoof_ips=IP [--set spoof_method=udp|tcp|icmp|ipip|gre|esp]
+                                 (prints the command for the foreign server, with the two lists swapped)
   set NAME KEY=VALUE...        edit; restores the old settings on failure
   settings NAME                editable settings
   config NAME                  stored settings and what is in effect, without keys
@@ -280,6 +284,124 @@ fn options(args: &[String]) -> Result<Map<String, Value>, String> {
     Ok(m)
 }
 
+/// The Spoof settings of a `create`, checked here so a typo is answered at once,
+/// without involving the engine. `None` port/protocol: `auto`, the usual one.
+#[derive(Debug, PartialEq)]
+struct SpoofCreate {
+    source_ips: Vec<std::net::Ipv4Addr>,
+    peer_ips: Vec<std::net::Ipv4Addr>,
+    source_port: Option<u16>,
+    method: SpoofMethod,
+    proto_override: Option<u8>,
+}
+impl SpoofCreate {
+    /// What the other end must be given: the two lists swapped, the rest the same.
+    fn peer_settings(&self) -> Vec<(&'static str, String)> {
+        let list = |ips: &[std::net::Ipv4Addr]| ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        let mut v = vec![
+            ("spoof_ips", list(&self.peer_ips)),
+            ("peer_spoof_ips", list(&self.source_ips)),
+            ("spoof_method", self.method.name().into()),
+            ("spoof_port", self.source_port.map_or_else(|| "auto".into(), |p| p.to_string())),
+        ];
+        if let Some(n) = self.proto_override {
+            v.push(("proto_override", n.to_string()));
+        }
+        v
+    }
+    /// The ready-to-run command for the foreign server. The pairing token is read
+    /// from standard input (`--token -`), never written into the command itself.
+    fn foreign_command(&self, peer_ip: &str) -> String {
+        let sets: Vec<String> = self.peer_settings().iter().map(|(k, v)| format!("--set {k}={v}")).collect();
+        format!("titan create --transport ip.spoof --role foreign --remote {peer_ip} --token - {}", sets.join(" "))
+    }
+}
+
+/// Spoof settings belong to `ip.spoof` alone, and there both lists are required.
+/// Every given value is checked, also one a later `--set` would replace, as the
+/// engine applies them in order.
+fn check_spoof(t: config::Transport, spec: &Map<String, Value>) -> Result<Option<SpoofCreate>, String> {
+    let (mut source_ips, mut peer_ips) = (Vec::new(), Vec::new());
+    let (mut source_port, mut method, mut proto_override) = (None, SpoofMethod::default(), None);
+    let mut given: Vec<&str> = Vec::new();
+    for pair in spec.get("settings").and_then(Value::as_array).into_iter().flatten() {
+        let (Some(k), Some(v)) = (pair[0].as_str(), pair[1].as_str()) else { continue };
+        let v = v.trim();
+        let auto = v.is_empty() || v == "auto";
+        match k {
+            "spoof_ips" => source_ips = parse_spoof_ips(v).map_err(|e| format!("spoof_ips: {e}"))?,
+            "peer_spoof_ips" => peer_ips = parse_spoof_ips(v).map_err(|e| format!("peer_spoof_ips: {e}"))?,
+            "spoof_port" => {
+                source_port = match v.parse::<u32>() {
+                    _ if auto => None,
+                    Ok(0) => None,
+                    Ok(p @ 1..=65535) => Some(p as u16),
+                    _ => return Err(format!("spoof_port must be auto or 1-65535, not '{v}'")),
+                }
+            }
+            "spoof_method" => method = if auto { SpoofMethod::default() } else { v.parse()? },
+            "proto_override" => {
+                proto_override = match v.parse::<u32>() {
+                    _ if auto => None,
+                    Ok(0) => None,
+                    Ok(n @ 1..=255) => Some(n as u8),
+                    _ => return Err(format!("proto_override must be auto or 0-255, not '{v}'")),
+                }
+            }
+            _ => continue,
+        }
+        if k != "proto_override" && !given.contains(&k) {
+            given.push(k);
+        }
+    }
+    if t != config::Transport::Spoof {
+        return if given.is_empty() {
+            Ok(None)
+        } else {
+            Err(format!(
+                "{} belong{} to ip.spoof tunnels only; remove {} or use --transport ip.spoof",
+                given.join(", "),
+                if given.len() == 1 { "s" } else { "" },
+                if given.len() == 1 { "it" } else { "them" }
+            ))
+        };
+    }
+    match spec.get("role").and_then(Value::as_str) {
+        Some("iran" | "foreign") => {}
+        _ => return Err("ip.spoof needs --role iran or --role foreign".into()),
+    }
+    match spec.get("remote").and_then(Value::as_str) {
+        Some(r) if r.parse::<std::net::Ipv4Addr>().is_ok() => {}
+        _ => return Err("ip.spoof needs --remote with the real IPv4 address of the other server".into()),
+    }
+    if source_ips.is_empty() || peer_ips.is_empty() {
+        let missing = match (source_ips.is_empty(), peer_ips.is_empty()) {
+            (true, true) => "spoof_ips and peer_spoof_ips",
+            (true, false) => "spoof_ips",
+            _ => "peer_spoof_ips",
+        };
+        return Err(format!(
+            "ip.spoof needs {missing}: --set spoof_ips=IP[,IP...] is what this end claims as its source, \
+             --set peer_spoof_ips=IP[,IP...] what the other end claims; the other end swaps the two"
+        ));
+    }
+    Ok(Some(SpoofCreate { source_ips, peer_ips, source_port, method, proto_override }))
+}
+
+/// The mirrored Spoof settings for the other end, and on the Iran server the
+/// command to run on the foreign one.
+fn print_spoof_peer(role: Option<&str>, spoof: &SpoofCreate, peer_ip: &str) {
+    for (k, v) in spoof.peer_settings() {
+        field(k, v);
+    }
+    if role == Some("iran") {
+        println!("\nOn the foreign server (it asks for the pairing token on standard input):");
+        println!("  {}", spoof.foreign_command(peer_ip));
+    } else {
+        println!("\nThe Iran server must have exactly these settings, with spoof_ips and peer_spoof_ips swapped.");
+    }
+}
+
 fn create(args: &[String]) -> Result<(), String> {
     let mut args = args.to_vec();
     let json_out = take_flag(&mut args, "--json");
@@ -301,6 +423,7 @@ fn create(args: &[String]) -> Result<(), String> {
         Err(e) => kind.parse().map_err(|_| e)?,
     };
     spec.insert("transport".into(), t.name().into());
+    let spoof = check_spoof(t, &spec)?;
     serde_json::from_value::<engine::Create>(Value::Object(spec.clone())).map_err(|e| e.to_string())?;
     let v = call(&json!({ "op": "create", "spec": spec }))?;
     if json_out {
@@ -313,6 +436,11 @@ fn create(args: &[String]) -> Result<(), String> {
         }
         for (k, x) in v["effective"].as_object().into_iter().flatten().filter(|x| !x.1.is_null()) {
             field(&format!("  {k}"), text(x));
+        }
+        if let Some(spoof) = &spoof {
+            println!("\n{}", paint("38;5;117", "PEER CONFIGURATION"));
+            let peer_ip = if v["private"] == true { "<public IP of this server>".into() } else { text(&v["local"]) };
+            print_spoof_peer(spec.get("role").and_then(Value::as_str), spoof, &peer_ip);
         }
         println!("\nNothing was created.");
         return Ok(());
@@ -329,11 +457,16 @@ fn create(args: &[String]) -> Result<(), String> {
             field("MTU", m);
         }
         println!("\n{}", paint("38;5;117", "PEER CONFIGURATION"));
-        field("Transport", t.name());
-        field("Peer IP", if v["private"] == true { "public IP of this server".into() } else { text(&v["local"]) });
+        field("Transport", if spoof.is_some() { "ip.spoof" } else { t.name() });
+        let peer_ip = if v["private"] == true { "public IP of this server".into() } else { text(&v["local"]) };
+        field("Peer IP", &peer_ip);
         field("Tunnel address", text(&v["peer_cidr"]));
         if !v["key"].is_null() {
             field("Key / ID", text(&v["key"]));
+        }
+        if let Some(spoof) = &spoof {
+            let peer_ip = if v["private"] == true { "<public IP of this server>".into() } else { peer_ip };
+            print_spoof_peer(spec.get("role").and_then(Value::as_str), spoof, &peer_ip);
         }
         if t == config::Transport::Eoip && v["private"] == true {
             println!("\nNote: Linux-based NAT does not translate EoIP (GRE version 1).");
@@ -1104,5 +1237,84 @@ fn main() -> ExitCode {
             }
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(settings: &[(&str, &str)]) -> Map<String, Value> {
+        let settings: Vec<Value> = settings.iter().map(|(k, v)| json!([k, v])).collect();
+        let mut m = Map::new();
+        m.insert("role".into(), "iran".into());
+        m.insert("remote".into(), "203.0.113.2".into());
+        m.insert("settings".into(), Value::Array(settings));
+        m
+    }
+    fn spoof(settings: &[(&str, &str)]) -> Result<Option<SpoofCreate>, String> {
+        check_spoof(config::Transport::Spoof, &spec(settings))
+    }
+    const BOTH: [(&str, &str); 2] = [("spoof_ips", "198.51.100.1,198.51.100.2"), ("peer_spoof_ips", "203.0.113.9")];
+
+    #[test]
+    fn spoof_create_is_checked_and_mirrored() {
+        let mut settings = BOTH.to_vec();
+        settings.extend([("spoof_method", "tcp"), ("spoof_port", "443"), ("proto_override", "58")]);
+        let s = spoof(&settings).unwrap().unwrap();
+        assert_eq!(s.method, SpoofMethod::Tcp);
+        assert_eq!(
+            s.foreign_command("198.51.100.10"),
+            "titan create --transport ip.spoof --role foreign --remote 198.51.100.10 --token - \
+             --set spoof_ips=203.0.113.9 --set peer_spoof_ips=198.51.100.1,198.51.100.2 \
+             --set spoof_method=tcp --set spoof_port=443 --set proto_override=58"
+        );
+        // Defaults: the UDP shape, the tunnel port, the shape's own protocol number.
+        let s = spoof(&BOTH).unwrap().unwrap();
+        assert_eq!((s.method, s.source_port, s.proto_override), (SpoofMethod::Udp, None, None));
+        assert!(s.foreign_command("198.51.100.10").ends_with("--set spoof_method=udp --set spoof_port=auto"));
+    }
+
+    #[test]
+    fn spoof_create_refuses_what_cannot_work() {
+        for (settings, want) in [
+            (vec![], "spoof_ips and peer_spoof_ips"),
+            (vec![("spoof_ips", "198.51.100.1")], "needs peer_spoof_ips"),
+            (vec![("peer_spoof_ips", "203.0.113.9")], "needs spoof_ips"),
+            (vec![("spoof_ips", "none"), ("peer_spoof_ips", "203.0.113.9")], "needs spoof_ips"),
+            (vec![("spoof_ips", "198.51.100.999"), ("peer_spoof_ips", "203.0.113.9")], "spoof_ips:"),
+            (vec![("spoof_ips", "2001:db8::1"), ("peer_spoof_ips", "203.0.113.9")], "not an IPv4 address"),
+        ] {
+            assert!(spoof(&settings).unwrap_err().contains(want), "{settings:?}");
+        }
+        for (k, v, want) in [
+            ("spoof_method", "dns", "spoof_method must be one of: udp, tcp, icmp, ipip, gre, esp"),
+            ("spoof_port", "70000", "spoof_port must be auto or 1-65535"),
+            ("proto_override", "256", "proto_override must be auto or 0-255"),
+            ("proto_override", "-1", "proto_override must be auto or 0-255"),
+        ] {
+            let mut settings = BOTH.to_vec();
+            settings.push((k, v));
+            assert!(spoof(&settings).unwrap_err().contains(want), "{k}={v}");
+        }
+        // The real address of the other server, and a role, are part of it.
+        let mut m = spec(&BOTH);
+        m.remove("remote");
+        assert!(check_spoof(config::Transport::Spoof, &m).unwrap_err().contains("--remote"));
+        let mut m = spec(&BOTH);
+        m.insert("remote".into(), "2001:db8::2".into());
+        assert!(check_spoof(config::Transport::Spoof, &m).unwrap_err().contains("IPv4"));
+    }
+
+    #[test]
+    fn spoof_settings_belong_to_spoof_alone() {
+        for settings in [vec![("spoof_ips", "198.51.100.1")], vec![("spoof_method", "tcp")]] {
+            let e = check_spoof(config::Transport::Udp, &spec(&settings)).unwrap_err();
+            assert!(e.contains("ip.spoof tunnels only"), "{e}");
+        }
+        // proto_override is a setting of other methods too; only its range is checked here.
+        assert_eq!(check_spoof(config::Transport::Udp, &spec(&[("proto_override", "17")])).unwrap(), None);
+        assert!(check_spoof(config::Transport::Udp, &spec(&[("proto_override", "256")])).is_err());
+        assert_eq!(check_spoof(config::Transport::Udp, &spec(&[])).unwrap(), None);
     }
 }

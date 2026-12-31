@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
-use titan_core::config::{Role, Secret};
+use titan_core::config::{Identity, Role, Secret};
 use titan_core::mgmt::{self, Code, FromNode, Hello, Info, NodeConfig, Op, ToNode, Welcome};
 use titan_core::{compat, ctl, diagnose, pki, reverse, sys, system};
 use tokio::net::TcpStream;
@@ -18,7 +18,10 @@ use tokio::sync::{Semaphore, mpsc};
 const USAGE: &str = "\
 Usage: titan node COMMAND
 
-  join CODE      connect this server to the web panel that made the code
+  join CODE [--force] [--no-start]
+                 connect this server to the web panel that made the code;
+                 refused if already joined to another panel or as another
+                 role (--force moves it deliberately, tunnels keep running)
   status         is this node connected to its panel
   leave          forget the panel; tunnels keep running
   test           try the connection to the panel once
@@ -56,6 +59,87 @@ fn save(c: &NodeConfig) -> Result<(), String> {
         std::fs::rename(&tmp, &p)
     };
     write().map_err(|e: std::io::Error| format!("{}: {e}", p.display()))
+}
+/// What is already on this server when `join` runs.
+#[derive(Debug)]
+enum Existing {
+    None,
+    Joined(NodeConfig, Role),
+    /// `node.toml` is there but unusable; the text says what is wrong with it.
+    Damaged(String),
+}
+fn existing() -> Existing {
+    let p = path();
+    let s = match std::fs::read_to_string(&p) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Existing::None,
+        Err(e) => return Existing::Damaged(format!("{} cannot be read ({e})", p.display())),
+    };
+    match toml::from_str::<NodeConfig>(&s) {
+        // A config whose pinned panel or own identity cannot even be decoded
+        // is damaged too, however tidy the TOML looks.
+        Ok(c)
+            if pki::decode(&c.panel_fingerprint).is_ok_and(|fp| fp.len() == 32)
+                && pki::decode(&c.identity.cert).is_ok()
+                && pki::decode(&c.identity.key.0).is_ok() =>
+        {
+            Existing::Joined(c, role())
+        }
+        _ => Existing::Damaged(format!("{} is damaged", p.display())),
+    }
+}
+
+/// What `join` may do, decided before anything on disk is touched. A server
+/// belongs to one panel in one role: joining a second panel must not quietly
+/// steal the agent (and break the first panel's tunnels), so that is refused
+/// unless the move is deliberate (`--force`).
+#[derive(Debug, PartialEq)]
+enum JoinPlan {
+    /// New identity, secret from the code: a first join, or a forced move.
+    Fresh,
+    /// The same panel in the same role: keep the identity the panel knows.
+    /// `paired` nodes also keep having no secret; unpaired ones take the
+    /// code's secret so pairing can finish.
+    Keep { identity: Identity, paired: bool },
+}
+fn plan_join(existing: &Existing, code: &Code, force: bool) -> Result<JoinPlan, String> {
+    let (old, old_role) = match existing {
+        Existing::None => return Ok(JoinPlan::Fresh),
+        Existing::Damaged(_) if force => return Ok(JoinPlan::Fresh),
+        Existing::Damaged(what) => {
+            return Err(format!(
+                "{what}, so which panel this server belongs to is unknown; nothing was changed and tunnels keep \
+                 running. Run 'titan node leave' first, or re-run with --force to join the new panel anyway"
+            ));
+        }
+        Existing::Joined(c, r) => (c, *r),
+    };
+    let same_panel = pki::decode(&old.panel_fingerprint).is_ok_and(|fp| fp == code.fingerprint);
+    let same_address = old.panel == code.host && old.port == code.port;
+    if same_panel && old_role == code.role && (same_address || force) {
+        // Re-joining the same panel (a repair, or its address changed and
+        // --force confirmed it) keeps the identity, so the panel recognises
+        // the same node and its tunnels are untouched.
+        return Ok(JoinPlan::Keep { identity: old.identity.clone(), paired: old.secret.is_none() });
+    }
+    if force {
+        return Ok(JoinPlan::Fresh);
+    }
+    let role = if old_role == Role::Iran { "additional Iran" } else { "foreign" };
+    if same_panel && old_role == code.role {
+        return Err(format!(
+            "this server is already joined to this panel at {}:{} ({role} server), but the code points to {}:{}; \
+             nothing was changed and tunnels keep running. If the panel has moved, re-run with --force to update \
+             its address; this node keeps its identity",
+            old.panel, old.port, code.host, code.port
+        ));
+    }
+    Err(format!(
+        "this server is already joined to the panel at {}:{} ({role} server); nothing was changed and its tunnels \
+         keep running. A server can belong to only one panel. If it really has to move, run 'titan node leave' \
+         first, or re-run with --force to move it deliberately",
+        old.panel, old.port
+    ))
 }
 /// For `status`; also tells the installer that pairing has worked.
 fn note(state: &str, detail: &str) {
@@ -288,7 +372,8 @@ fn command(a: &[&str]) -> Result<(), String> {
             }
             rt()?.block_on(run())
         }
-        ["join", code, rest @ ..] if rest.is_empty() || rest == ["--no-start"] => {
+        ["join", code, rest @ ..] if rest.len() <= 2 && rest.iter().all(|f| matches!(*f, "--force" | "--no-start")) => {
+            let (force, no_start) = (rest.contains(&"--force"), rest.contains(&"--no-start"));
             let mut code = (*code).to_string();
             if code == "-" {
                 code.clear();
@@ -299,18 +384,35 @@ fn command(a: &[&str]) -> Result<(), String> {
             if iran && ctl::config_dir().join("panel.toml").exists() {
                 return Err("this server runs the web panel and is an Iran server already".into());
             }
+            // Decide before touching disk: a second panel must not steal a
+            // node that already belongs to one (see `plan_join`).
+            let before = existing();
+            let plan = plan_join(&before, &c, force)?;
+            let (identity, secret) = match &plan {
+                JoinPlan::Fresh => (pki::generate_identity()?, Some(Secret(pki::encode(&c.secret)))),
+                JoinPlan::Keep { identity, paired } => {
+                    (identity.clone(), (!paired).then(|| Secret(pki::encode(&c.secret))))
+                }
+            };
             std::fs::create_dir_all(ctl::config_dir()).map_err(|e| e.to_string())?;
             save(&NodeConfig {
                 panel: c.host.clone(),
                 port: c.port,
                 panel_fingerprint: pki::encode(&c.fingerprint),
-                secret: Some(Secret(pki::encode(&c.secret))),
-                identity: pki::generate_identity()?,
+                secret,
+                identity,
             })?;
             std::fs::write(role_path(), if iran { "iran\n" } else { "foreign\n" }).map_err(|e| e.to_string())?;
             println!("Role   : {} server", if iran { "additional Iran" } else { "foreign" });
             println!("This node will call the panel at {}:{}.", c.host, c.port);
-            if rest.is_empty() {
+            match &plan {
+                JoinPlan::Keep { .. } => println!("Already joined to this panel; keeping this node's identity."),
+                JoinPlan::Fresh if force && !matches!(before, Existing::None) => {
+                    println!("Moved from the previous panel (--force). Remove the node in that panel as well.");
+                }
+                JoinPlan::Fresh => {}
+            }
+            if !no_start {
                 let _ = std::fs::remove_file(state_path());
                 if !systemctl(&["enable", "--quiet", "titan-agent"]) || !systemctl(&["restart", "titan-agent"]) {
                     return Err("the agent could not be started: see 'journalctl -u titan-agent'".into());
@@ -334,7 +436,9 @@ fn command(a: &[&str]) -> Result<(), String> {
                 }
                 let s: Value = serde_json::from_str(&system::file(state_path())).unwrap_or_default();
                 return Err(format!(
-                    "no connection yet: {}. The agent keeps trying",
+                    "no connection yet: {}. The agent keeps trying. If this node was refused repeatedly, the \
+                     panel may ignore this server for up to 15 minutes; restarting the panel on the Iran server \
+                     (systemctl restart titan-panel) clears that at once. See: titan node status",
                     s["detail"].as_str().unwrap_or("no answer")
                 ));
             }
@@ -398,5 +502,98 @@ fn main() -> ExitCode {
             eprintln!("Error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity() -> Identity {
+        Identity { cert: "Y2VydA==".into(), key: Secret("a2V5".into()) }
+    }
+    /// A code from the panel whose fingerprint byte is `fp`.
+    fn code(host: &str, port: u16, role: Role, fp: u8) -> Code {
+        Code { fingerprint: [fp; 32], secret: [7; 32], port, host: host.into(), role }
+    }
+    fn joined(host: &str, port: u16, role: Role, fp: u8, paired: bool) -> Existing {
+        Existing::Joined(
+            NodeConfig {
+                panel: host.into(),
+                port,
+                panel_fingerprint: pki::encode(&[fp; 32]),
+                secret: (!paired).then(|| Secret(pki::encode(&[9; 32]))),
+                identity: identity(),
+            },
+            role,
+        )
+    }
+
+    #[test]
+    fn fresh_join_is_ok() {
+        let c = code("panel.example", 8443, Role::Foreign, 1);
+        assert_eq!(plan_join(&Existing::None, &c, false).unwrap(), JoinPlan::Fresh);
+        assert_eq!(plan_join(&Existing::None, &c, true).unwrap(), JoinPlan::Fresh);
+    }
+
+    #[test]
+    fn same_panel_rejoin_preserves_identity() {
+        let c = code("panel.example", 8443, Role::Foreign, 1);
+        let paired = joined("panel.example", 8443, Role::Foreign, 1, true);
+        assert_eq!(plan_join(&paired, &c, false).unwrap(), JoinPlan::Keep { identity: identity(), paired: true });
+        // Not paired yet: same identity, but the plan says to take the
+        // code's secret so pairing can finish.
+        let unpaired = joined("panel.example", 8443, Role::Foreign, 1, false);
+        assert_eq!(plan_join(&unpaired, &c, false).unwrap(), JoinPlan::Keep { identity: identity(), paired: false });
+    }
+
+    #[test]
+    fn different_panel_is_refused() {
+        let old = joined("one.example", 8443, Role::Foreign, 1, true);
+        // Another panel entirely.
+        let e = plan_join(&old, &code("two.example", 8443, Role::Foreign, 2), false).unwrap_err();
+        assert!(e.contains("one.example:8443"), "{e}");
+        assert!(e.contains("titan node leave") && e.contains("--force"), "{e}");
+        // Same address, but a different panel identity behind it.
+        assert!(plan_join(&old, &code("one.example", 8443, Role::Foreign, 2), false).is_err());
+        // Same panel identity at a new address: refused until confirmed.
+        let e = plan_join(&old, &code("moved.example", 8443, Role::Foreign, 1), false).unwrap_err();
+        assert!(e.contains("one.example:8443") && e.contains("moved.example:8443"), "{e}");
+        assert!(e.contains("--force"), "{e}");
+        // A different port counts as a different address too.
+        assert!(plan_join(&old, &code("one.example", 9443, Role::Foreign, 1), false).is_err());
+    }
+
+    #[test]
+    fn different_role_is_refused() {
+        let old = joined("panel.example", 8443, Role::Foreign, 1, true);
+        let e = plan_join(&old, &code("panel.example", 8443, Role::Iran, 1), false).unwrap_err();
+        assert!(e.contains("foreign server"), "{e}");
+        assert!(e.contains("titan node leave") && e.contains("--force"), "{e}");
+        let old = joined("panel.example", 8443, Role::Iran, 1, true);
+        assert!(plan_join(&old, &code("panel.example", 8443, Role::Foreign, 1), false).is_err());
+    }
+
+    #[test]
+    fn force_overrides() {
+        let old = joined("one.example", 8443, Role::Foreign, 1, true);
+        // Deliberate move to another panel, or to another role: fresh start.
+        assert_eq!(plan_join(&old, &code("two.example", 8443, Role::Foreign, 2), true).unwrap(), JoinPlan::Fresh);
+        assert_eq!(plan_join(&old, &code("one.example", 8443, Role::Iran, 1), true).unwrap(), JoinPlan::Fresh);
+        // The same panel at a new address: identity (and pairing) survive.
+        assert_eq!(
+            plan_join(&old, &code("moved.example", 9443, Role::Foreign, 1), true).unwrap(),
+            JoinPlan::Keep { identity: identity(), paired: true }
+        );
+    }
+
+    #[test]
+    fn damaged_is_refused_without_force() {
+        let old = Existing::Damaged("/etc/titan/node.toml is damaged".into());
+        let c = code("panel.example", 8443, Role::Foreign, 1);
+        let e = plan_join(&old, &c, false).unwrap_err();
+        assert!(e.contains("damaged"), "{e}");
+        assert!(e.contains("titan node leave") && e.contains("--force"), "{e}");
+        assert_eq!(plan_join(&old, &c, true).unwrap(), JoinPlan::Fresh);
     }
 }
