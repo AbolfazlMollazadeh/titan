@@ -106,7 +106,9 @@ A change that fails to apply restores the previous settings.
 | `nic` | network interface towards the peer; default: the routing table |
 | `learn_peer` | TITAN UDP and ESP, server: follow the client to a new address after it has proven its identity |
 | `spoof_ips`, `peer_spoof_ips` | Spoof only, both required: the forged source addresses of this end and of the other end, comma separated (several are used in turn). What one end puts in `spoof_ips`, the other puts in `peer_spoof_ips` |
-| `spoof_port` | Spoof only: UDP source port of the forged packets; `auto` = the tunnel port |
+| `spoof_port` | Spoof only: source port of the forged packets; `auto` = the tunnel port |
+| `spoof_method` | Spoof only: the packet shape, the same at both ends: `udp` (the default), `tcp`, `icmp`, `ipip`, `gre` or `esp` |
+| `proto_override` | Spoof only in effect: another IP protocol number; the shape stays, only the number changes. `auto` = the shape's own; the same at both ends |
 | `error_correction` | TITAN UDP, Spoof and VIP: `auto`, `strong` or `off` |
 | `engine` | who forwards the ports: `titan`, `nftables` or `haproxy`. Set it on both ends |
 | `flow_offload` | with nftables: use the kernel's flow table |

@@ -29,6 +29,19 @@ const CIPHER = [["aes-256-gcm", "AES-256-GCM"], ["chacha20-poly1305", "ChaCha20-
 const modeName = t => isVip(methodOf(t.transport)) ? TUNE[t.mode]?.[0] || t.mode : (t.direct ? PROFILE : MODE)[t.mode]?.[0] || t.mode;
 const ENGINE = { titan: ["TITAN", "TCP and UDP. Counts every connection and needs nothing else."], nftables: ["nftables", "TCP and UDP inside the kernel. Needs IP forwarding on both servers."], haproxy: ["HAProxy", "TCP only. Uses the HAProxy installed on the Iran server."] };
 
+/// The shapes a Spoof tunnel's packets can take, as in the panel of the screenshots:
+/// a grouped card list, one line each, the chosen one checked.
+const SHAPES = [
+  ["udp", "UDP", "The default."],
+  ["tcp", "TCP", "Looks like a connection."],
+  ["icmp", "ICMP", "Looks like ping."],
+  ["ipip", "IP-in-IP", "Looks like an IPIP tunnel."],
+  ["gre", "GRE", "Looks like a GRE session."],
+  ["esp", "ESP", "Looks like IPsec ESP."],
+];
+const shapeCards = (now, pick) => h("div", { class: "pick shapes", role: "radiogroup", "aria-label": "Packet shape" },
+  SHAPES.map(([k, t, p]) => h("label", {}, h("input", { type: "radio", name: "spoof_shape", value: k, checked: now === k, onchange: () => pick(k) }),
+    h("span", { class: "bd" }, h("b", {}, t), h("small", {}, p)))));
 /// One method as a card. `kind`: radio or checkbox.
 function methodCard(m, { on, off, why, kind = "radio", pick, note }) {
   const reason = m.blocked || why;
@@ -50,9 +63,7 @@ const HALF = [
   ["workers", "Workers", "0 or auto = fits the CPUs. Up to 128.", { of: ["udp", "rawtcp", "icmp", "spoof"], ph: "Auto", num: true, eff: "workers" }],
   ["busy_poll_us", "Busy polling (µs)", "Waits actively for packets: less delay, more CPU, also while idle.", { of: ["udp", "rawtcp", "icmp", "spoof"], ph: "Off", num: true, eff: "busy_poll_us" }],
   ["error_correction", "Error correction", "auto, strong or off. Repairs lost packets.", { of: ["udp", "spoof"], ph: "Auto" }],
-  ["spoof_ips", "Forged source addresses of this server", "Comma separated. This server claims them; the other server must list them as its peer addresses. Both servers must be able to send spoofed packets.", { of: ["spoof"], ph: "198.51.100.1" }],
-  ["peer_spoof_ips", "Forged source addresses of the other server", "Comma separated. Only packets from these addresses are taken.", { of: ["spoof"], ph: "203.0.113.9" }],
-  ["spoof_port", "Forged source port", "Empty = the tunnel port. 443 is a common choice.", { of: ["spoof"], ph: "Auto", num: true }],
+  ["spoof_port", "Forged source port", "Empty = the tunnel port. 443 is a common choice. Without ports it still seeds the shape.", { of: ["spoof"], ph: "Auto", num: true }],
   ["nic", "Network interface", "Towards the other server.", { ph: "Auto", list: "nics", eff: "nic" }],
   ["tun_name", "Tunnel interface name", "1 to 15 characters.", { ph: "Auto", eff: "interface" }],
   ["ip_pool", "Source addresses", "Own addresses of this server, separated by commas.", { not: ["spoof"], ph: "Decided by the route", list: "ips" }],
@@ -63,7 +74,7 @@ const HALF = [
   ["offload", "Large packet offload", null, { of: ["udp", "rawtcp", "icmp", "spoof"], yes: true, on: true }],
   ["flow_offload", "Flow offload in the kernel", null, { iran: true, engine: "nftables", yes: true }],
   ["rate_limit", "Rate limit (Mbit/s)", "Empty = no limit.", { ph: "None", num: true, eff: "rate_limit" }],
-  ["proto_override", "IP protocol number", "Every method has its own; another number is refused.", { ph: "Auto", num: true, eff: "protocol" }],
+  ["proto_override", "IP protocol number", "Empty = the shape's own. Another number keeps the shape, only the number changes; both ends alike.", { of: ["spoof"], ph: "Auto", num: true, eff: "protocol" }],
 ];
 /// Settings of VIP that are the same on both ends, by what they are about.
 /// Third: null = a number, a list = a choice, true = a switch, "secret" = hidden.
@@ -77,7 +88,7 @@ const VIPS = {
 const token = () => [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, "0")).join("");
 /// `from`: what is decided already, for example by a comparison. Nothing is created before the last button.
 function newTunnel(from = {}) {
-  const v = { iran: "0", node: "", method: "", name: "", port: "", ports: "", local: "", remote: "", address: "", peer_address: "", mtu: "", key: "", mode: "", server: isVip(methodOf(from.method)) ? "iran" : "foreign", engine: "titan", I: {}, F: {}, P: {}, start: true, boot: true, fall: { on: false, own: "", list: [], loss: "5" }, ...from, family: methodOf(from.method)?.family || "" };
+  const v = { iran: "0", node: "", method: "", name: "", port: "", ports: "", local: "", remote: "", address: "", peer_address: "", mtu: "", key: "", mode: "", shape: "udp", srcI: "", srcF: "", server: isVip(methodOf(from.method)) ? "iran" : "foreign", engine: "titan", I: {}, F: {}, P: {}, start: true, boot: true, fall: { on: false, own: "", list: [], loss: "5" }, ...from, family: methodOf(from.method)?.family || "" };
   // The same intent under the names of VIP.
   if (v.family === "vip" && v.mode) { const x = { throughput: "balanced", gaming: "latency", "throughput-gaming": "fast" }[v.mode] || v.mode; if (x !== "balanced") v.P.tuning_profile = x; v.mode = ""; }
   if (!servers("foreign").length) return addNode("foreign");
@@ -95,6 +106,13 @@ function newTunnel(from = {}) {
       for (const k of ["local", "remote", ...(ip() ? ["address", "peer_address"] : [])]) if (v[k]) b[k] = v[k];
       if (ip()) { b.engine = v.engine; if (roles()) b.server = v.server; if (v.mtu) b.mtu = Number(v.mtu); if (v.key && m().keyed) b.key = Number(v.key); b.iran_settings = settings("I"); b.foreign_settings = settings("F"); }
       if (vip()) { const p = Object.entries(v.P).filter(([, x]) => x !== "" && x != null); for (const s of [b.iran_settings, b.foreign_settings]) s.push(...p); }
+      if (kind() === "spoof") {
+        // One shape for both ends, and what one end claims the other expects.
+        const put = (list, k, x) => { if (x) list.push([k, x]); };
+        put(b.iran_settings, "spoof_ips", v.srcI); put(b.iran_settings, "peer_spoof_ips", v.srcF);
+        put(b.foreign_settings, "spoof_ips", v.srcF); put(b.foreign_settings, "peer_spoof_ips", v.srcI);
+        if (v.shape && v.shape !== "udp") for (const list of [b.iran_settings, b.foreign_settings]) list.push(["spoof_method", v.shape]);
+      }
       return b; };
     const say = (k, t) => { state = [k, t]; const e = d.querySelector("[data-st]"); if (e) e.replaceChildren(chipOf(state)); };
     const choice = (name, value, t, small, tag, off, tile) => h("label", {}, tile && h("span", { class: "tile" }, icon(tile, 19)), h("input", { type: "radio", name, value, checked: String(v[name]) === String(value), disabled: off, onchange: () => { v[name] = String(value); if (["iran", "node"].includes(name)) { can = null; caps = {}; } if (name === "family") { v.method = ""; v.mode = ""; v.port = ""; v.engine = "titan"; v.server = value === "vip" ? "iran" : "foreign"; [v.I, v.F, v.P] = [{}, {}, {}]; } plan = null; say("", "Draft"); head(); } }), h("span", { class: "bd" }, h("b", {}, t), small && h("small", {}, small)), tag ? h("span", { class: "bdg ice" }, tag) : h("span"));
@@ -169,8 +187,13 @@ function newTunnel(from = {}) {
         h("h3", { class: "lab2" }, ip() ? "Profile" : "Mode"), h("div", { class: "pick modes" }, Object.entries(ip() ? PROFILE : MODE).map(([k, [t, p]], n) => { const e = choice("mode", k, t, ip() && m().place === "kernel" ? KERNEL_PROFILE[k] : p); if (!v.mode && !n) e.querySelector("input").checked = true; if (!ip()) e.prepend(h("span", { class: `lvl l${n + 1}`, "aria-hidden": "true" }, h("i"), h("i"), h("i"))); return e; })),
         kind() === "wss" && h("p", { class: "note", style: { "margin-top": "14px" } }, icon("lock", 13), " ", m().plain_reason), !m().encrypted && h("p", { class: "note warn", style: { "margin-top": "14px" } }, `${m().name} does not encrypt. Whoever sits on the way can read and change packets; run encrypted services inside.`)]],
       conf: ["Addresses and settings", "Empty fields are filled in by the servers. Both are asked while you type.", () => [
-        h("div", { class: "two" }, h("div", {}, field("Name", F("name", { maxlength: 32, placeholder: "Finding a free name" }), "1 to 32 characters: letters, digits, - _"), said("name")), m().ports && h("div", {}, field(ip() ? `Tunnel port (${kind() === "rawtcp" ? "TCP" : "UDP"})` : "Tunnel port", F("port", { inputmode: "numeric", placeholder: "Finding a free port" }), kind() === "spoof" ? "Opened on both servers; both firewalls must let UDP through to it, and both providers must let spoofed packets out." : ip() ? `Opened on ${sideOf("I") === "server" ? A()?.name : B()?.name}; its firewall must let it through.` : `Opened on ${A()?.name}; its firewall must let it through.`), said("port"))),
+        h("div", { class: "two" }, h("div", {}, field("Name", F("name", { maxlength: 32, placeholder: "Finding a free name" }), "1 to 32 characters: letters, digits, - _"), said("name")), m().ports && h("div", {}, field(ip() ? `Tunnel port (${kind() === "rawtcp" ? "TCP" : "UDP"})` : "Tunnel port", F("port", { inputmode: "numeric", placeholder: "Finding a free port" }), kind() === "spoof" ? "Opened on both servers; both firewalls must let the chosen shape through to it, and both providers must let forged packets out." : ip() ? `Opened on ${sideOf("I") === "server" ? A()?.name : B()?.name}; its firewall must let it through.` : `Opened on ${A()?.name}; its firewall must let it through.`), said("port"))),
         ip() && said("address"),
+        kind() === "spoof" && [h("h3", { class: "lab2" }, "Packet shape"), shapeCards(v.shape, k => { v.shape = k; later1(); }),
+          h("div", { class: "two", style: { "margin-top": "12px" } },
+            field(`${A()?.name} sources`, input("srcI", v.srcI, { ...plain, placeholder: "198.51.100.1", oninput: e => { v.srcI = e.target.value.trim(); later1(); } }), "Forged source addresses of the Iran server, comma separated."),
+            field(`${B()?.name} sources`, input("srcF", v.srcF, { ...plain, placeholder: "203.0.113.9", oninput: e => { v.srcF = e.target.value.trim(); later1(); } }), "Forged source addresses of the foreign server. Only packets from these are taken.")),
+          h("p", { class: "t2 sm" }, "Forge the source address of this tunnel's crafted packets, for a path that treats some sources differently. Both providers must let forged packets out, and the chosen shape through.")],
         h("details", { class: "adv", open: settings("I").length + settings("F").length > 0 || !!(v.local || v.remote || v.address || v.mtu || v.key) }, h("summary", {}, "Advanced"), ip() && [h("div", { class: "two" }, field(`Inner address of ${A()?.name}`, F("address"), "With its prefix, like 10.0.0.1/30"), field(`Inner address of ${B()?.name}`, F("peer_address"), "Fill in both or none.")), h("div", { class: "two" }, field("MTU", F("mtu", { inputmode: "numeric", placeholder: "Auto" }), "576 to 9000. Auto fits the path."), m().keyed && field("Key", F("key", { inputmode: "numeric", placeholder: kind() === "icmp" ? "1" : "None" }), "A number both ends must have. It is no password."))], h("div", { class: "two" }, field(`Address of ${A()?.name}`, F("local"), "As the other server reaches it."), field(`Address of ${B()?.name}`, F("remote"), "As the other server reaches it.")), ip() && h("div", { class: "halves" }, half("I", A()), half("F", B()))), said("settings"),
         h("p", { class: "t2 sm", "data-state": true, role: "status", style: { "min-height": "20px", margin: "6px 0 10px" } })]],
       ports: ["Forwarded ports", () => `Ports on ${A()?.name} that lead to services on ${B()?.name}. You can add them later.`, () => [
@@ -179,7 +202,7 @@ function newTunnel(from = {}) {
         v.fall.on && h("div", { class: "fallbox", "data-key": "fallbox" }, h("h3", { class: "lab2" }, `After ${m().name}, in this order`), fallPick(v.fall, v.method, can || [], repaint)),
         ip() && [h("h3", { class: "lab2" }, "Forwarding engine"), engines()], h("p", { class: "t2 sm", "data-state": true, role: "status", style: { "min-height": "20px", margin: "10px 0" } })]],
       review: ["Review", "Nothing has been created yet.", () => { const e = [plan.effective?.iran, plan.effective?.foreign], both = f => { const [a, b] = e.map(x => f(x?.effective || {}, x || {})); return a == null && b == null ? null : a === b ? String(a) : `${a ?? "–"} / ${b ?? "–"}`; };
-        return [h("dl", { class: "sum" }, [["Iran server", `${plan.iran.name} (${plan.iran.address})`], ["Foreign server", `${plan.foreign.name} (${plan.foreign.address})`], ["Category", FAMILY[v.family][0]], ["Protocol", m().name], ["Starts from", ip() ? roles() ? `${v.server === "iran" ? plan.foreign.name : plan.iran.name} (client)` : "Both ends" : `${plan.foreign.name} (client)`], vip() ? ["Made for", TUNE[v.P.tuning_profile || "balanced"][0]] : [ip() ? "Profile" : "Mode", (ip() ? PROFILE : MODE)[v.mode || (ip() ? "throughput" : "normal")][0]], ["Name", plan.name], plan.port && plan.protocols.length > 0 && ["Tunnel port", `${plan.port} (${plan.protocols.join(" and ").toUpperCase()})`],
+        return [h("dl", { class: "sum" }, [["Iran server", `${plan.iran.name} (${plan.iran.address})`], ["Foreign server", `${plan.foreign.name} (${plan.foreign.address})`], ["Category", FAMILY[v.family][0]], ["Protocol", m().name], kind() === "spoof" && ["Packet shape", SHAPES.find(x => x[0] === v.shape)?.[1] || v.shape], ["Starts from", ip() ? roles() ? `${v.server === "iran" ? plan.foreign.name : plan.iran.name} (client)` : "Both ends" : `${plan.foreign.name} (client)`], vip() ? ["Made for", TUNE[v.P.tuning_profile || "balanced"][0]] : [ip() ? "Profile" : "Mode", (ip() ? PROFILE : MODE)[v.mode || (ip() ? "throughput" : "normal")][0]], ["Name", plan.name], plan.port && plan.protocols.length > 0 && ["Tunnel port", `${plan.port} (${plan.protocols.join(" and ").toUpperCase()})`],
           ip() && ["Inner addresses", `${plan.address} – ${plan.peer_address}`], ip() && ["Interface, Iran / foreign", both((_, x) => x.tunnel_interface)], ip() && ["MTU", both((_, x) => x.mtu)], both(x => x.workers) && ["Workers", both(x => x.workers)], both(x => x.busy_poll_us) && ["Busy polling", both(x => x.busy_poll_us ? `${x.busy_poll_us} µs` : "off")], ["Ports", v.ports || "None yet"], v.fall.on && ["Fallback", `${fallText(v.fall)}${Number(v.fall.loss) ? `, above ${v.fall.loss}% loss` : ""}`], ip() && ["Forwarding engine", ENGINE[v.engine][0]], ["Encryption", vip() ? crypt() ? CIPHER.find(c => c[0] === (v.P.algorithm || CIPHER[0][0]))[1] : "Off; packets are authenticated" : SEAL[m().security] || m().security]].filter(Boolean).flatMap(([a, b]) => [h("dt", {}, a), h("dd", {}, b)])),
           h("label", { class: "swl" }, h("span", {}, "Start now"), h("input", { type: "checkbox", role: "switch", class: "switch", name: "start", checked: v.start, onchange: x => v.start = x.target.checked })), h("label", { class: "swl" }, h("span", {}, "Start with the servers"), h("input", { type: "checkbox", role: "switch", class: "switch", name: "boot", checked: v.boot, onchange: x => v.boot = x.target.checked })),
           plan.silent_services > 0 && h("p", { class: "note warn", style: { "margin-top": "14px" } }, `No service listens on ${plural(plan.silent_services, "destination port")} of ${plan.foreign.name} yet. The ports open anyway.`)]; }],
@@ -311,16 +334,16 @@ const LABEL = {
   connections: ["Links kept ready", "auto fits most servers"], max_connections: ["Connection limit"], max_udp_flows: ["UDP flow limit"], udp_idle_secs: ["Forget idle UDP after (s)"], engine: ["Forwarding engine", "Changed on both ends"],
   remote: ["Peer address"], local: ["Local address", "auto = found by the route"], address: ["Inner address"], peer_address: ["Inner address of the peer"], mtu: ["MTU", "576 to 9000, or auto"], ttl: ["TTL"], key: ["Key", "Both ends"], mss_clamp: ["Adjust TCP segment size"], routes: ["Networks behind the peer"], rate_limit: ["Rate limit (Mbit/s)"],
   enable_encryption: ["Encryption", "Off: packets are only authenticated. Changed on both ends"], algorithm: ["Algorithm", "Changed on both ends"], psk: ["Extra secret", "auto = only the keys of the pairing. Changed on both ends"], kdf_iterations: ["Rounds to harden the secret", "Changed on both ends"], icmp_type: ["Message type", "0 = ping and its answer. Changed on both ends"], icmp_code: ["Message code", "Changed on both ends"], error_correction: ["Repair lost packets", "Repairs lost packets. Auto adds only what the line loses. Changed on both ends"], health_port: ["Check port inside the tunnel", "Changed on both ends"], heartbeat_interval: ["Ask the other server every (s)"], heartbeat_timeout: ["Count it as lost after (s)"], auto_reconnect: ["Connect again by itself"], auto_tuning: ["Adapt to the server"], tuning_profile: ["Made for"], batch_size: ["Packets per batch"], so_sndbuf: ["Send buffer (bytes)", "0 = auto"], so_rcvbuf: ["Receive buffer (bytes)", "0 = auto"], log_level: ["Logging level"],
-  tun_name: ["Interface name", "auto = made from the name"], nic: ["Network interface", "auto = decided by the route"], ip_pool: ["Source addresses"], gaming_src_idx: ["Fixed source", "Number in the list, or none"], proto_override: ["IP protocol number", "auto = the method's own"], workers: ["Workers", "auto, or 1 to 128"], busy_poll_us: ["Busy polling (µs)", "off, or up to 100000. Costs CPU"], offload: ["Large packet offload"], learn_peer: ["Follow a new peer address", "Only after it has proven itself"], socks_proxy: ["SOCKS5 proxy", "ADDRESS:PORT or none"], socks_auth: ["Proxy login", "USER:PASSWORD; never shown"], flow_offload: ["Flow offload"], spoof_ips: ["Forged source addresses of this server", "Comma separated; the other end lists them as its peer addresses"], peer_spoof_ips: ["Forged source addresses of the other server", "Comma separated; only packets from these are taken"], spoof_port: ["Forged source port", "auto = the tunnel port"],
+  tun_name: ["Interface name", "auto = made from the name"], nic: ["Network interface", "auto = decided by the route"], ip_pool: ["Source addresses"], gaming_src_idx: ["Fixed source", "Number in the list, or none"], proto_override: ["IP protocol number", "auto = the method's own"], workers: ["Workers", "auto, or 1 to 128"], busy_poll_us: ["Busy polling (µs)", "off, or up to 100000. Costs CPU"], offload: ["Large packet offload"], learn_peer: ["Follow a new peer address", "Only after it has proven itself"], socks_proxy: ["SOCKS5 proxy", "ADDRESS:PORT or none"], socks_auth: ["Proxy login", "USER:PASSWORD; never shown"], flow_offload: ["Flow offload"], spoof_ips: ["This end's sources", "Comma separated; the other end lists them as its peer addresses"], peer_spoof_ips: ["Other end's sources", "Comma separated; only packets from these are taken"], spoof_port: ["Forged source port", "auto = the tunnel port. Changed on both ends"], spoof_method: ["Packet shape", "Changed on both ends"],
 };
 /// Which value really is in force for a setting.
 const ACTIVE = { workers: (e, a) => a?.queues ?? e.workers, offload: (e, a) => a && (a.offload === "off" ? "Off" : `On (${a.offload})`), local: e => e.source, rate_limit: e => e.rate_limit, busy_poll_us: e => e.busy_poll_us === 0 ? "off" : e.busy_poll_us == null ? null : `${e.busy_poll_us} µs`, tun_name: e => e.interface, nic: e => e.nic, proto_override: e => e.protocol,  mode: e => PROFILE[e.mode]?.[0], so_sndbuf: e => e.send_buffer, so_rcvbuf: e => e.buffer, batch_size: (e, a) => a?.batch ?? e.batch, role: e => cap1(e.role || ""), engine: e => ENGINE[e.engine]?.[0] };
-const HIDDEN = ["forward", "allow_ports", "ip_pool"], SAME = ["port", "key", "engine", "enable_encryption", "algorithm", "psk", "kdf_iterations", "icmp_type", "icmp_code", "health_port", "error_correction"];
+const HIDDEN = ["forward", "allow_ports", "ip_pool"], SAME = ["port", "key", "engine", "enable_encryption", "algorithm", "psk", "kdf_iterations", "icmp_type", "icmp_code", "health_port", "error_correction", "spoof_method", "proto_override", "spoof_port"];
 const FEC = [["auto", "As much as needed"], ["strong", "Strong"], ["off", "Off"]];
-const PICK = { error_correction: FEC, algorithm: CIPHER, tuning_profile: Object.entries(TUNE).map(([k, x]) => [k, x[0]]), log_level: LEVELS }, SECRET = ["socks_auth", "psk"];
+const PICK = { spoof_method: SHAPES.map(([k, t]) => [k, t]), error_correction: FEC, algorithm: CIPHER, tuning_profile: Object.entries(TUNE).map(([k, x]) => [k, x[0]]), log_level: LEVELS }, SECRET = ["socks_auth", "psk"];
 const settingWord = (t, k, v) => k === "mode" ? (t.direct ? PROFILE : MODE)[v]?.[0] || v : k === "engine" ? ENGINE[v]?.[0] || v : PICK[k] ? PICK[k].find(x => x[0] === v)?.[1] || v : v === "true" ? "On" : v === "false" ? "Off" : cap1(String(v));
 /// Settings nobody has touched say nothing new; they are one step further.
-const USUAL = { auto_tuning: "true", auto_reconnect: "true", heartbeat_interval: "10", heartbeat_timeout: "25", icmp_type: "0", icmp_code: "0", kdf_iterations: "100000", batch_size: "2048", tuning_profile: "balanced", log_level: "info", health_port: "1234", offload: "true", learn_peer: "false", flow_offload: "false", ttl: "64", mode: "throughput", engine: "titan", target_host: "127.0.0.1", workers: "0", so_sndbuf: "0", so_rcvbuf: "0" };
+const USUAL = { auto_tuning: "true", auto_reconnect: "true", heartbeat_interval: "10", heartbeat_timeout: "25", icmp_type: "0", icmp_code: "0", kdf_iterations: "100000", batch_size: "2048", tuning_profile: "balanced", log_level: "info", health_port: "1234", offload: "true", learn_peer: "false", flow_offload: "false", ttl: "64", mode: "throughput", engine: "titan", target_host: "127.0.0.1", workers: "0", so_sndbuf: "0", so_rcvbuf: "0", spoof_method: "udp" };
 const usual = (k, v) => k === "mss_clamp" || ["auto", "none", "off", "", "unlimited"].includes(String(v)) || USUAL[k] === String(v);
 const touched = list => list.filter(([k, v]) => !HIDDEN.includes(k) && (open.has("allset") || !usual(k, v))), rest = list => list.filter(([k, v]) => !HIDDEN.includes(k) && usual(k, v)).length;
 // ---------------------------------------------------------------- fallback
@@ -372,7 +395,8 @@ function editTunnel(t) {
   const online = t.node?.online && t.far;
   const one = (side, k, v) => { const name = `${side}.${k}`; return k === "mode" ? choose(name, v, Object.entries(t.direct ? PROFILE : MODE).map(([m, x]) => [m, x[0]])) : k === "engine" ? choose(name, v, Object.entries(ENGINE).map(([m, x]) => [m, x[0]])) : PICK[k] ? choose(name, v, PICK[k]) : k === "role" ? choose(name, v, [["client", "Client, calls"], ["server", "Server, waits"]]) : v === "true" || v === "false" ? choose(name, v, [["true", "On"], ["false", "Off"]]) : input(name, v, { autocapitalize: "none", spellcheck: "false", type: SECRET.includes(k) ? "password" : "text", autocomplete: SECRET.includes(k) ? "new-password" : "off" }); };
   const keep = (side, k) => !HIDDEN.includes(k) && !(side === "node" && (SAME.includes(k) || k === "role"));
-  const set = (side, list) => (list || []).filter(([k]) => keep(side, k)).map(([k, v]) => field(LABEL[k]?.[0] || k, one(side, k, v), LABEL[k]?.[1]));
+  const set = (side, list) => (list || []).filter(([k]) => keep(side, k) && k !== "spoof_method").map(([k, v]) => field(LABEL[k]?.[0] || k, one(side, k, v), LABEL[k]?.[1]));
+  const shapeNow = (t.settings || []).find(s => s[0] === "spoof_method")?.[1] || "udp";
   dialog("wide", (d, shut) => {
     d.dataset.stay = 1;
     const go = btn("Save", async () => {
@@ -382,7 +406,10 @@ function editTunnel(t) {
       const r = await run(d, go, () => api(at(t, "edit"), body)); if (r) { note(r[0]); finish(d, shut, "Saved"); }
     }, "p");
     d.fill(headOf(`Edit ${t.name}`, "Most changes reconnect the tunnel; MTU and rate limit do not. If a server refuses a value, nothing is changed there."),
-      h("div", { class: "d-body" }, h("h3", { class: "lab2" }, `Iran: ${t.iran.name}`), h("div", { class: "two" }, set("here", t.settings)),
+      h("div", { class: "d-body" }, (t.settings || []).some(s => s[0] === "spoof_method") && [h("h3", { class: "lab2" }, "Packet shape"),
+        input("here.spoof_method", shapeNow, { type: "hidden" }),
+        shapeCards(shapeNow, k => { const f = d.querySelector('[name="here.spoof_method"]'); if (f) f.value = k; })],
+        h("h3", { class: "lab2" }, `Iran: ${t.iran.name}`), h("div", { class: "two" }, set("here", t.settings)),
         online ? [h("h3", { class: "lab2" }, `Foreign: ${t.node.name}`), h("div", { class: "two" }, set("node", t.far.settings))] : h("p", { class: "note" }, "The settings of the foreign server appear here while it is connected.")),
       foot(btn("Cancel", shut), go));
   });

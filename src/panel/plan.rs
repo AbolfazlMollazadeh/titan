@@ -398,6 +398,19 @@ pub async fn plan(app: &Arc<App>, w: &Want) -> std::result::Result<Plan, Refusal
                 Value::Null,
             );
         }
+        // The shape and its number must be the same at both ends, or no packet is taken.
+        let word = |settings: &[(String, String)], key: &str, usual: &str| {
+            settings.iter().find(|(k, _)| k == key).map_or(usual.to_string(), |(_, v)| v.clone())
+        };
+        if word(&w.iran_settings, "spoof_method", "udp") != word(&w.foreign_settings, "spoof_method", "udp") {
+            problem("settings", iran, "both servers must use the same packet shape".into(), Value::Null);
+        }
+        if word(&w.iran_settings, "spoof_port", "auto") != word(&w.foreign_settings, "spoof_port", "auto") {
+            problem("settings", iran, "both servers must use the same forged source port".into(), Value::Null);
+        }
+        if word(&w.iran_settings, "proto_override", "auto") != word(&w.foreign_settings, "proto_override", "auto") {
+            problem("settings", iran, "both servers must use the same IP protocol number".into(), Value::Null);
+        }
     }
     let halves = halves(w, t, &name, port, (a, b), key, inner, waits, [&pi["route"]["local"], &pf["route"]["local"]])?;
     // The engines have the last word: they say what each half would really use.

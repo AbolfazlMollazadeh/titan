@@ -10,13 +10,15 @@
 //! writes the IP header. Every raw socket gets every packet of its protocol, so a filter in the
 //! kernel leaves to each worker only what belongs to it.
 //!
-//! Spoof is the exception, after ParsaKSH/spoof-tunnel: the whole IPv4 and UDP header is
-//! written here, with a forged source address (several in turn), to the real address of the
-//! other server. Incoming packets are taken only from the forged addresses the other end
-//! was configured to claim; the session inside still proves who sent them. Both servers
-//! must be able to send spoofed packets, which needs root or CAP_NET_RAW and a provider
-//! that does not drop forged sources.
+//! Spoof is the exception, after ParsaKSH/spoof-tunnel: the whole IPv4 header and the
+//! header of its shape (UDP, TCP, ICMP, IPIP, GRE or ESP) are written here, with a forged
+//! source address (several in turn), to the real address of the other server. Incoming
+//! packets are taken only from the forged addresses the other end was configured to
+//! claim, in the shape and number both ends agreed; the session inside still proves who
+//! sent them. Both servers must be able to send spoofed packets, which needs root or
+//! CAP_NET_RAW and a provider that does not drop forged sources.
 use super::*;
+use crate::options::SpoofMethod;
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicU32, AtomicUsize};
 
@@ -30,14 +32,18 @@ pub enum Kind {
     Tcp,
     Gre,
     Bip,
-    /// UDP with a forged source address; the header is 20 bytes of IPv4 and 8 of UDP.
-    Spoof,
+    /// A forged source address, in one of six shapes; `proto` is the number in the
+    /// IPv4 header, the shape's own or the one proto_override chose.
+    Spoof {
+        method: SpoofMethod,
+        proto: u8,
+    },
 }
 /// Marks the messages of these tunnels. Its first half byte is no version of IP.
 pub const MAGIC: [u8; 3] = *b"TTV";
 const GRE: [u8; 4] = [0x20, 0, 0x88, 0xb5];
 /// Longest header.
-pub const FRONT: usize = 28;
+pub const FRONT: usize = 40;
 
 impl Kind {
     /// `None`: the profile is not raw.
@@ -58,7 +64,10 @@ impl Kind {
             Transport::VipTcp => Self::Tcp,
             Transport::VipGre => Self::Gre,
             Transport::VipBip => Self::Bip,
-            Transport::Spoof => Self::Spoof,
+            Transport::Spoof => Self::Spoof {
+                method: o.spoof.method,
+                proto: if o.protocol == 0 { o.spoof.method.protocol() } else { o.protocol },
+            },
             _ => return None,
         })
     }
@@ -68,8 +77,11 @@ impl Kind {
             Self::Ipip | Self::Bip => 4,
             Self::Tcp => 20,
             Self::Gre => 8,
-            Self::Spoof => 28,
+            Self::Spoof { method, .. } => method.front(),
         }
+    }
+    fn is_spoof(self) -> bool {
+        matches!(self, Self::Spoof { .. })
     }
     fn protocol(self) -> i32 {
         match self {
@@ -78,7 +90,7 @@ impl Kind {
             Self::Tcp => 6,
             Self::Gre => 47,
             Self::Bip => 58,
-            Self::Spoof => 17,
+            Self::Spoof { proto, .. } => i32::from(proto),
         }
     }
 }
@@ -112,6 +124,21 @@ struct Spoof {
     remote: Ipv4Addr,
     ttl: u8,
     next: AtomicUsize,
+    /// Identification of the IPv4 header, one more per packet.
+    id: std::sync::atomic::AtomicU16,
+    /// Number of the ESP and ICMP shapes, from zero, one more per packet.
+    number: AtomicU32,
+}
+impl Spoof {
+    /// The index of the ESP shape, from the tunnel port and the source port, as the
+    /// specification this follows makes it; the same at both ends.
+    fn spi(&self, tag: u16) -> u32 {
+        (0xdead_0000 | (u32::from(tag) << 8) | u32::from(self.source_port & 0xff)).swap_bytes()
+    }
+    /// The identifier of the ICMP shape, from the source port.
+    fn icmp_id(&self) -> u16 {
+        self.source_port.wrapping_sub(0x3502)
+    }
 }
 pub struct Raw {
     pub sock: Socket,
@@ -139,7 +166,7 @@ fn fold(mut a: u64) -> u16 {
 impl Shared {
     pub fn open(s: &Setup<'_>, kind: Kind) -> Result<Self, String> {
         let Some(IpAddr::V4(local)) = s.local else { return Err("this profile needs IPv4 between the servers".into()) };
-        let spoof = if kind == Kind::Spoof {
+        let spoof = if kind.is_spoof() {
             let o = &s.options.spoof;
             if o.source_ips.is_empty() || o.peer_ips.is_empty() {
                 return Err("Spoof needs spoof_ips and peer_spoof_ips: the forged addresses of both ends".into());
@@ -157,12 +184,15 @@ impl Shared {
                 remote,
                 ttl: s.ttl,
                 next: AtomicUsize::new(0),
+                id: Default::default(),
+                number: AtomicU32::new(0),
             })
         } else {
             None
         };
-        let hold = if matches!(kind, Kind::Tcp | Kind::Spoof) {
-            let tcp = kind == Kind::Tcp;
+        // Only the shapes with ports can be refused by the kernel for a closed port.
+        let hold = if kind == Kind::Tcp || matches!(kind, Kind::Spoof { method, .. } if method.ports()) {
+            let tcp = kind == Kind::Tcp || matches!(kind, Kind::Spoof { method: SpoofMethod::Tcp, .. });
             let h = bound(Domain::IPV4, if tcp { Type::STREAM } else { Type::DGRAM }, None, s)?;
             if tcp {
                 h.set_reuse_address(true).map_err(|e| e.to_string())?;
@@ -188,7 +218,11 @@ impl Shared {
             client: s.side == Side::Client,
             local,
             seq: AtomicU32::new(session::random()),
-            ack: AtomicU32::new(0),
+            ack: AtomicU32::new(if matches!(kind, Kind::Spoof { method: SpoofMethod::Tcp, .. }) {
+                session::random()
+            } else {
+                0
+            }),
             _hold: hold,
             spoof,
         })
@@ -227,31 +261,66 @@ impl Shared {
                 let c = fold(sum(pseudo, p));
                 p[16..18].copy_from_slice(&c.to_be_bytes());
             }
-            Kind::Spoof => {
+            Kind::Spoof { method, proto } => {
                 let Some(sp) = &self.spoof else { return };
                 let IpAddr::V4(dst) = to.ip() else { return };
                 // One forged address per packet, in turn.
                 let src = sp.sources[sp.next.fetch_add(1, Relaxed) % sp.sources.len()];
                 let total = p.len();
-                let udp = total - 20;
+                let body = total - 20;
                 p[0] = 0x45; // IPv4, no options
                 p[1] = 0;
                 p[2..4].copy_from_slice(&(total as u16).to_be_bytes());
-                p[4..6].copy_from_slice(&(self.seq.fetch_add(1, Relaxed) as u16).to_be_bytes());
-                p[6..8].copy_from_slice(&[0, 0]); // no flags, no fragment offset
+                p[4..6].copy_from_slice(&sp.id.fetch_add(1, Relaxed).to_be_bytes());
+                p[6..8].copy_from_slice(&[0x40, 0]); // do not fragment, no offset
                 p[8] = sp.ttl;
-                p[9] = 17;
+                p[9] = proto;
                 p[10..12].copy_from_slice(&[0, 0]);
                 p[12..16].copy_from_slice(&src.octets());
                 p[16..20].copy_from_slice(&dst.octets());
-                p[20..22].copy_from_slice(&sp.source_port.to_be_bytes());
-                p[22..24].copy_from_slice(&to.port().to_be_bytes());
-                p[24..26].copy_from_slice(&(udp as u16).to_be_bytes());
-                p[26..28].copy_from_slice(&[0, 0]);
-                let pseudo = u64::from(u32::from(src)) + u64::from(u32::from(dst)) + 17 + udp as u64;
-                let c = fold(sum(pseudo, &p[20..]));
-                // Zero would mean "no checksum" in UDP; send all ones instead.
-                p[26..28].copy_from_slice(&(if c == 0 { 0xffff } else { c }).to_be_bytes());
+                match method {
+                    SpoofMethod::Udp => {
+                        p[20..22].copy_from_slice(&sp.source_port.to_be_bytes());
+                        p[22..24].copy_from_slice(&to.port().to_be_bytes());
+                        p[24..26].copy_from_slice(&(body as u16).to_be_bytes());
+                        // No checksum, as the shape is specified; the seal inside
+                        // still proves the packet, and a real one is also taken.
+                        p[26..28].copy_from_slice(&[0, 0]);
+                    }
+                    SpoofMethod::Tcp => {
+                        let seq = self.seq.fetch_add((body - 20) as u32, Relaxed);
+                        p[20..22].copy_from_slice(&sp.source_port.to_be_bytes());
+                        p[22..24].copy_from_slice(&to.port().to_be_bytes());
+                        p[24..28].copy_from_slice(&seq.to_be_bytes());
+                        p[28..32].copy_from_slice(&self.ack.load(Relaxed).to_be_bytes());
+                        // Header length, PSH and ACK, window, no urgent data.
+                        p[32..40].copy_from_slice(&[5 << 4, 0x18, 0xff, 0xff, 0, 0, 0, 0]);
+                        // The checksum always counts protocol 6, even when the
+                        // number in the IPv4 header was overridden.
+                        let pseudo = u64::from(u32::from(src)) + u64::from(u32::from(dst)) + 6 + body as u64;
+                        let c = fold(sum(pseudo, &p[20..]));
+                        p[36..38].copy_from_slice(&c.to_be_bytes());
+                    }
+                    SpoofMethod::Icmp => {
+                        // The client asks (echo request), the server answers; the
+                        // other end is always the opposite, with nothing to set.
+                        p[20] = if self.client { 8 } else { 0 };
+                        p[21] = 0;
+                        p[22..24].copy_from_slice(&[0, 0]);
+                        p[24..26].copy_from_slice(&sp.icmp_id().to_be_bytes());
+                        let n = sp.number.fetch_add(1, Relaxed) as u16;
+                        p[26..28].copy_from_slice(&n.to_be_bytes());
+                        let c = fold(sum(0, &p[20..]));
+                        p[22..24].copy_from_slice(&c.to_be_bytes());
+                    }
+                    SpoofMethod::Ipip => {}
+                    SpoofMethod::Gre => p[20..24].copy_from_slice(&[0, 0, 0x08, 0]),
+                    SpoofMethod::Esp => {
+                        p[20..24].copy_from_slice(&sp.spi(self.tag).to_be_bytes());
+                        let n = sp.number.fetch_add(1, Relaxed);
+                        p[24..28].copy_from_slice(&n.to_be_bytes());
+                    }
+                }
                 let c = fold(sum(0, &p[..20]));
                 p[10..12].copy_from_slice(&c.to_be_bytes());
             }
@@ -261,7 +330,7 @@ impl Shared {
     /// Who sent an IPv4 packet, and where the sealed part of it starts. `None` = not of this
     /// tunnel.
     pub fn strip(&self, p: &[u8]) -> Option<(SocketAddr, usize)> {
-        if self.kind == Kind::Spoof {
+        if self.kind.is_spoof() {
             return self.strip_spoof(p);
         }
         let ip = usize::from(p.first()? & 15) * 4;
@@ -286,7 +355,7 @@ impl Shared {
                 }
                 ok
             }
-            Kind::Spoof => false, // strip_spoof above
+            Kind::Spoof { .. } => false, // strip_spoof above
         };
         ours.then_some((SocketAddr::new(src.into(), port), ip + front))
     }
@@ -295,12 +364,13 @@ impl Shared {
     /// address of the other server: the forged one only says it may be looked at.
     fn strip_spoof(&self, p: &[u8]) -> Option<(SocketAddr, usize)> {
         let sp = self.spoof.as_ref()?;
+        let Kind::Spoof { method, proto } = self.kind else { return None };
         if p.first()? >> 4 != 4 {
             return None;
         }
         let ip = usize::from(p[0] & 15) * 4;
         let total = usize::from(u16::from_be_bytes([*p.get(2)?, *p.get(3)?]));
-        if ip < 20 || total < ip + 8 || total > p.len() || p.get(9) != Some(&17) {
+        if ip < 20 || total < ip + (method.front() - 20) || total > p.len() || p.get(9) != Some(&proto) {
             return None;
         }
         let p = &p[..total];
@@ -308,23 +378,70 @@ impl Shared {
         if u16::from_be_bytes([p[6], p[7]]) & 0x3fff != 0 {
             return None;
         }
+        if fold(sum(0, &p[..ip])) != 0 {
+            return None;
+        }
         let src = Ipv4Addr::from(<[u8; 4]>::try_from(&p[12..16]).ok()?);
         let dst = Ipv4Addr::from(<[u8; 4]>::try_from(&p[16..20]).ok()?);
         if dst != self.local || !sp.peers.contains(&src) {
             return None;
         }
-        let udp = &p[ip..];
-        let len = usize::from(u16::from_be_bytes([udp[4], udp[5]]));
-        if len < 8 || len > udp.len() || u16::from_be_bytes([udp[2], udp[3]]) != self.tag {
-            return None;
-        }
-        if udp[6..8] != [0, 0] {
-            let pseudo = u64::from(u32::from(src)) + u64::from(u32::from(dst)) + 17 + len as u64;
-            if fold(sum(pseudo, &udp[..len])) != 0 {
-                return None;
+        let b = &p[ip..];
+        let port = |b: &[u8]| u16::from_be_bytes([b[2], b[3]]);
+        let at = match method {
+            SpoofMethod::Udp => {
+                let len = usize::from(u16::from_be_bytes([b[4], b[5]]));
+                if len < 8 || len > b.len() || port(b) != self.tag {
+                    return None;
+                }
+                if b[6..8] != [0, 0] {
+                    let pseudo = u64::from(u32::from(src)) + u64::from(u32::from(dst)) + 17 + len as u64;
+                    if fold(sum(pseudo, &b[..len])) != 0 {
+                        return None;
+                    }
+                }
+                ip + 8
             }
-        }
-        Some((SocketAddr::new(sp.remote.into(), self.tag), ip + 8))
+            SpoofMethod::Tcp => {
+                if port(b) != self.tag || b[12] < 5 << 4 {
+                    return None;
+                }
+                let head = usize::from(b[12] >> 4) * 4;
+                if total < ip + head {
+                    return None;
+                }
+                let pseudo = u64::from(u32::from(src)) + u64::from(u32::from(dst)) + 6 + b.len() as u64;
+                if fold(sum(pseudo, b)) != 0 {
+                    return None;
+                }
+                ip + head
+            }
+            SpoofMethod::Icmp => {
+                // The opposite of what this end sends, with our identifier.
+                let want = if self.client { 0 } else { 8 };
+                if b[0] != want || b[1] != 0 || u16::from_be_bytes([b[4], b[5]]) != sp.icmp_id() {
+                    return None;
+                }
+                if fold(sum(0, b)) != 0 {
+                    return None;
+                }
+                ip + 8
+            }
+            SpoofMethod::Ipip => ip,
+            SpoofMethod::Gre => {
+                if b[..4] != [0, 0, 0x08, 0] {
+                    return None;
+                }
+                ip + 4
+            }
+            SpoofMethod::Esp => {
+                if u32::from_be_bytes([b[0], b[1], b[2], b[3]]) != sp.spi(self.tag) {
+                    return None;
+                }
+                ip + 8
+            }
+        };
+        Some((SocketAddr::new(sp.remote.into(), self.tag), at))
     }
 
     /// Which packets worker `i` of `n` gets. Handshakes go to the first one.
@@ -337,22 +454,38 @@ impl Shared {
         const JEQ: u16 = 0x15;
         const MOD: u16 = 0x94;
         const RET: u16 = 6;
-        if self.kind == Kind::Spoof {
-            // Destination port is the tunnel's, source is one of the forged addresses of
-            // the other end; then the worker of the packet's lane, as below. The sealed
-            // part starts 8 bytes into the IP payload.
+        if let Kind::Spoof { method, .. } = self.kind {
+            // The shape is ours and the source is one of the forged addresses of the
+            // other end; then the worker of the packet's lane, as below.
             const LD_ABS: u16 = 0x20; // A = word at k
-            let peers = self.spoof.as_ref().map_or(&[][..], |sp| &sp.peers[..]);
+            let sp = self.spoof.as_ref();
+            let peers = sp.map_or(&[][..], |sp| &sp.peers[..]);
+            let ident: Vec<(u16, u32, u32)> = match method {
+                SpoofMethod::Udp | SpoofMethod::Tcp => vec![(LDH, 2, u32::from(self.tag))],
+                SpoofMethod::Icmp => vec![
+                    (LDB, 0, if self.client { 0 } else { 8 }),
+                    (LDH, 4, u32::from(sp.map_or(0, |sp| sp.icmp_id()))),
+                ],
+                SpoofMethod::Ipip => vec![],
+                SpoofMethod::Gre => vec![(LD, 0, 0x0000_0800)],
+                SpoofMethod::Esp => vec![(LD, 0, sp.map_or(0, |sp| sp.spi(self.tag)))],
+            };
             let m = peers.len();
-            let mut v = vec![(X_IP, 0, 0, 0), (LDH, 0, 0, 2), (JEQ, 0, (2 * m) as u8, u32::from(self.tag))];
-            for (j, peer) in peers.iter().enumerate() {
-                v.push((LD_ABS, 0, 0, 12));
-                v.push((JEQ, (2 * (m - j) - 1) as u8, 0, u32::from(*peer)));
+            let drop = 1 + 2 * ident.len() + 2 * m;
+            let mut v = vec![(X_IP, 0, 0, 0)];
+            for (op, at, want) in ident {
+                v.push((op, 0, 0, at));
+                v.push((JEQ, 0, (drop - v.len() - 1) as u8, want));
             }
+            for peer in peers {
+                v.push((LD_ABS, 0, 0, 12));
+                v.push((JEQ, (drop - v.len()) as u8, 0, u32::from(*peer)));
+            }
+            let front = (method.front() - 20) as u32;
             v.push((RET, 0, 0, 0));
-            v.push((LDB, 0, 0, 8));
+            v.push((LDB, 0, 0, front));
             v.push((JEQ, 0, if i == 0 { 4 } else { 3 }, u32::from(DATA)));
-            v.push((LDB, 0, 0, 9));
+            v.push((LDB, 0, 0, front + 1));
             v.push((MOD, 0, 0, n));
             v.push((JEQ, 1, 0, i));
             v.push((RET, 0, 0, 0));
@@ -369,7 +502,7 @@ impl Shared {
             Kind::Ipip | Kind::Bip => vec![(LD, 0, short)],
             Kind::Gre => vec![(LD, 0, u32::from_be_bytes(GRE)), (LD, 4, short)],
             Kind::Tcp => vec![(LDH, 2, tag)],
-            Kind::Spoof => vec![], // its filter is above
+            Kind::Spoof { .. } => vec![], // its filter is above
         };
         // Every check that fails leads to the last line but one.
         let mut v = vec![(X_IP, 0, 0, 0)];
@@ -401,9 +534,15 @@ impl Raw {
                 e
             }
         })?;
-        if all.kind == Kind::Spoof {
+        if all.kind.is_spoof() {
             // The IP header is ours, forged source and all.
             sock.set_header_included_v4(true).map_err(e("IP_HDRINCL"))?;
+        }
+        if matches!(all.kind, Kind::Spoof { method: SpoofMethod::Icmp, proto: 1 }) {
+            // Only the echo type the other end sends; the kernel's own answers to
+            // forged sources go to those addresses, not to the other server.
+            let theirs = if all.client { 0 } else { 8 };
+            sys::icmp_accept_only(&sock, false, theirs).map_err(e("ICMP filter"))?;
         }
         if let Kind::Icmp { ty, .. } = all.kind {
             // What the other end sends: the opposite of ours, or the one type that was chosen.
@@ -413,12 +552,12 @@ impl Raw {
             }
         }
         sys::attach_filter(&sock, &all.filter(i as u32, n as u32)).map_err(e("packet filter"))?;
-        if all.kind != Kind::Spoof {
+        if !all.kind.is_spoof() {
             // Spoof stays unbound, as in spoof-tunnel: its packets leave with a forged
             // source, and what arrives is decided by the filter and strip().
             sock.bind(&SocketAddr::new(all.local.into(), 0).into()).map_err(e("bind"))?;
         }
-        if all.kind != Kind::Spoof && !s.remote.is_unspecified() && !s.options.learn_peer {
+        if !all.kind.is_spoof() && !s.remote.is_unspecified() && !s.options.learn_peer {
             // Connected: the kernel only delivers packets from the peer address. Spoof
             // packets come from forged addresses, so its socket stays unconnected and
             // the filter and strip() decide what is ours.
@@ -477,6 +616,7 @@ impl Raw {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::SpoofMethod;
     fn end(kind: Kind, client: bool) -> Shared {
         Shared {
             kind,
@@ -546,6 +686,9 @@ mod tests {
         }
     }
     fn spoof_end(client: bool) -> Shared {
+        spoof_shape(client, SpoofMethod::Udp, 17)
+    }
+    fn spoof_shape(client: bool, method: SpoofMethod, proto: u8) -> Shared {
         // The client claims 198.51.100.1/.2, the server 203.0.113.9; each expects the
         // other's claims and is reached at its real address.
         let (local, remote, sources, peers): (_, _, Vec<Ipv4Addr>, Vec<Ipv4Addr>) = if client {
@@ -564,14 +707,23 @@ mod tests {
             )
         };
         Shared {
-            kind: Kind::Spoof,
+            kind: Kind::Spoof { method, proto },
             tag: 4660,
             client,
             local,
             seq: 7.into(),
-            ack: 0.into(),
+            ack: 9.into(),
             _hold: None,
-            spoof: Some(Spoof { sources, peers, source_port: 443, remote, ttl: 64, next: 0.into() }),
+            spoof: Some(Spoof {
+                sources,
+                peers,
+                source_port: 443,
+                remote,
+                ttl: 64,
+                next: 0.into(),
+                id: Default::default(),
+                number: AtomicU32::new(0),
+            }),
         }
     }
     #[test]
@@ -580,7 +732,7 @@ mod tests {
         let body = [DATA, 5, 0, 0, 1, 2, 3];
         let mut seen = Vec::new();
         for _ in 0..4 {
-            let mut p = vec![0; Kind::Spoof.front()];
+            let mut p = vec![0; c.kind.front()];
             p.extend(body);
             c.head(&mut p, SocketAddr::new(s.local.into(), s.tag), 0);
             // Forged source in turn, real destination, both checksums right.
@@ -589,9 +741,8 @@ mod tests {
             assert_eq!(u16::from_be_bytes([p[20], p[21]]), 443);
             assert_eq!(u16::from_be_bytes([p[22], p[23]]), s.tag);
             assert_eq!(fold(sum(0, &p[..20])), 0, "IP checksum");
-            let pseudo =
-                u64::from(u32::from(seen[seen.len() - 1])) + u64::from(u32::from(s.local)) + 17 + (p.len() - 20) as u64;
-            assert_eq!(fold(sum(pseudo, &p[20..])), 0, "UDP checksum");
+            assert_eq!(&p[6..8], &[0x40, 0], "do not fragment");
+            assert_eq!(&p[26..28], &[0, 0], "no UDP checksum, as specified");
             let (from, at) = s.strip(&p).unwrap();
             assert_eq!((from, &p[at..]), (SocketAddr::new(c.local.into(), s.tag), &body[..]));
             for i in 0..4 {
@@ -607,8 +758,11 @@ mod tests {
             other[23] ^= 1;
             assert!(s.strip(&other).is_none());
             let mut broken = p.clone();
-            broken[28] ^= 1;
-            assert!(s.strip(&broken).is_none(), "UDP checksum");
+            broken[8] ^= 1;
+            assert!(s.strip(&broken).is_none(), "IP checksum");
+            let mut wrong = p.clone();
+            wrong[9] = 6;
+            assert!(s.strip(&wrong).is_none(), "protocol number");
             for n in 0..p.len() {
                 assert!(s.strip(&p[..n]).is_none(), "truncated to {n}");
             }
@@ -618,11 +772,93 @@ mod tests {
             [[198, 51, 100, 1], [198, 51, 100, 2], [198, 51, 100, 1], [198, 51, 100, 2]].map(Ipv4Addr::from)
         );
         // Handshakes go to the first worker, in the other direction too.
-        let mut hello = vec![0; Kind::Spoof.front()];
+        let mut hello = vec![0; s.kind.front()];
         hello.extend([HELLO, 3, 0, 0]);
         s.head(&mut hello, SocketAddr::new(c.local.into(), c.tag), 0);
         assert!(c.strip(&hello).is_some());
         assert!(run(&c.filter(0, 4), &hello) && !run(&c.filter(3, 4), &hello));
+    }
+    #[test]
+    fn every_spoof_shape_is_forged_checked_and_filtered() {
+        for (method, _) in SpoofMethod::ALL {
+            for proto in [method.protocol(), 58] {
+                let (c, s) = (spoof_shape(true, method, proto), spoof_shape(false, method, proto));
+                let body = [DATA, 5, 0, 0, 1, 2, 3];
+                let mut first = Vec::new();
+                for round in 0..2 {
+                    let mut p = vec![0; method.front()];
+                    p.extend(body);
+                    c.head(&mut p, SocketAddr::new(s.local.into(), s.tag), 0);
+                    assert_eq!(p[9], proto, "{method:?} protocol number");
+                    assert_eq!(u16::from_be_bytes([p[2], p[3]]) as usize, p.len());
+                    assert_eq!(u16::from_be_bytes([p[4], p[5]]), round, "{method:?} identification");
+                    assert_eq!(fold(sum(0, &p[..20])), 0, "{method:?} IP checksum");
+                    match method {
+                        SpoofMethod::Tcp => {
+                            assert_eq!(&p[20..24], &[1, 187, 18, 52], "ports");
+                            assert_eq!(u32::from_be_bytes([p[24], p[25], p[26], p[27]]), 7 + round as u32 * 7);
+                            assert_eq!(u32::from_be_bytes([p[28], p[29], p[30], p[31]]), 9, "constant ack");
+                            assert_eq!(&p[32..36], &[0x50, 0x18, 0xff, 0xff]);
+                            let pseudo = u64::from(u32::from(Ipv4Addr::from([198, 51, 100, 1 + round as u8])))
+                                + u64::from(u32::from(s.local))
+                                + 6
+                                + (p.len() - 20) as u64;
+                            assert_eq!(fold(sum(pseudo, &p[20..])), 0, "TCP checksum");
+                        }
+                        SpoofMethod::Icmp => {
+                            assert_eq!(&p[20..22], &[8, 0], "client asks");
+                            assert_eq!(u16::from_be_bytes([p[24], p[25]]), 443u16.wrapping_sub(0x3502));
+                            assert_eq!(u16::from_be_bytes([p[26], p[27]]), round);
+                            assert_eq!(fold(sum(0, &p[20..])), 0, "ICMP checksum");
+                        }
+                        SpoofMethod::Gre => assert_eq!(&p[20..24], &[0, 0, 0x08, 0]),
+                        SpoofMethod::Esp => {
+                            let spi = (0xdead_0000u32 | (4660 << 8) | (443 & 0xff)).swap_bytes();
+                            assert_eq!(u32::from_be_bytes([p[20], p[21], p[22], p[23]]), spi);
+                            assert_eq!(u32::from_be_bytes([p[24], p[25], p[26], p[27]]), round as u32);
+                        }
+                        _ => {}
+                    }
+                    let (from, at) = s.strip(&p).unwrap_or_else(|| panic!("{method:?} proto {proto} taken"));
+                    assert_eq!((from, &p[at..]), (SocketAddr::new(c.local.into(), s.tag), &body[..]));
+                    for i in 0..4 {
+                        assert_eq!(run(&s.filter(i, 4), &p), i == 5 % 4, "{method:?} worker {i}");
+                    }
+                    // Own claims, a stranger and every truncation are refused.
+                    assert!(c.strip(&p).is_none(), "{method:?} own packet back");
+                    let mut stranger = p.clone();
+                    stranger[12..16].copy_from_slice(&[203, 0, 113, 66]);
+                    assert!(s.strip(&stranger).is_none() && !run(&s.filter(1, 4), &stranger), "{method:?} stranger");
+                    for n in 0..p.len() {
+                        assert!(s.strip(&p[..n]).is_none(), "{method:?} truncated to {n}");
+                    }
+                    if round == 0 {
+                        first = p;
+                    }
+                }
+                // The other direction, and handshakes to the first worker.
+                let mut hello = vec![0; method.front()];
+                hello.extend([HELLO, 3, 0, 0]);
+                s.head(&mut hello, SocketAddr::new(c.local.into(), c.tag), 0);
+                if method == SpoofMethod::Icmp {
+                    assert_eq!(hello[20], 0, "server answers");
+                }
+                assert!(c.strip(&hello).is_some(), "{method:?} answer taken");
+                assert!(run(&c.filter(0, 4), &hello) && !run(&c.filter(3, 4), &hello), "{method:?} handshake worker");
+                // A shape of another kind is not taken, even from the right addresses.
+                let other = spoof_shape(false, SpoofMethod::Udp, proto);
+                if method != SpoofMethod::Udp {
+                    assert!(other.strip(&first).is_none(), "{method:?} as udp");
+                }
+            }
+        }
+        // GRE with other bytes and ICMP of the wrong type are refused outright.
+        let (c, s) = (spoof_shape(true, SpoofMethod::Gre, 47), spoof_shape(false, SpoofMethod::Gre, 47));
+        let mut p = vec![0; SpoofMethod::Gre.front()];
+        p.extend([DATA, 1, 2, 3]);
+        c.head(&mut p, SocketAddr::new(s.local.into(), s.tag), 0);
+        p[23] = 1;
+        assert!(s.strip(&p).is_none() && !run(&s.filter(0, 1), &p));
     }
     /// Live sockets on loopback: a forged packet really leaves and is really taken.
     /// Run with `cargo test -- --ignored spoof_over_loopback` as root.
@@ -636,7 +872,12 @@ mod tests {
                 ("127.0.0.2", "127.0.0.1", vec!["203.0.113.9".parse().unwrap()], vec!["198.51.100.1".parse().unwrap()])
             };
             let options = Options {
-                spoof: crate::options::Spoof { source_ips: sources, peer_ips: peers, source_port: 443 },
+                spoof: crate::options::Spoof {
+                    source_ips: sources,
+                    peer_ips: peers,
+                    source_port: 443,
+                    ..Default::default()
+                },
                 ..Options::default()
             };
             let setup = Setup {
@@ -650,7 +891,8 @@ mod tests {
                 ttl: 64,
                 id: 0,
             };
-            let shared = Arc::new(Shared::open(&setup, Kind::Spoof).unwrap());
+            let shared =
+                Arc::new(Shared::open(&setup, Kind::of(Transport::Spoof, &options, setup.side).unwrap()).unwrap());
             let tuning = Tuning::of(Transport::Spoof, &options);
             Raw::open(&setup, shared, &tuning, 0, 1).unwrap()
         };
