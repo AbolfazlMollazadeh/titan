@@ -2,7 +2,7 @@
 # What does the line between two servers let through? For lines on which nodes connect and then fall silent.
 # First on the Iran server, without anything behind it; it shows the command for the foreign server:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/scripts/line-check.sh)
-# Opens one port for ten minutes, sends about 10 MB, changes nothing. Addresses are left out of the result.
+# Opens one port for ten minutes, sends about 4 MB, changes nothing. Addresses are left out of the result.
 set -u
 [[ $EUID -eq 0 ]] || { echo 'run as root (sudo -i first)'; exit 1; }
 command -v python3 >/dev/null || { echo 'python3 is missing on this server'; exit 1; }
@@ -10,7 +10,7 @@ D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 cat >"$D/line.py" <<'P'
 import fcntl, hmac, os, secrets, socket, ssl, struct, sys, threading, time
 D, mode = sys.argv[1:3]
-STALL, BULK = 8, 1 << 20
+STALL, BULK = 5, 1 << 19
 def unsent(s):  # bytes the other end has not confirmed
     return struct.unpack("i", fcntl.ioctl(s.fileno(), 0x5411, b"\0" * 4))[0]
 def push(s, total, each=16384, gap=0):
@@ -47,7 +47,7 @@ def line(s):
 def work(s, what, serve):
     way, kind = what.split("-"); out = (way == "up") != serve
     if kind == "bulk": return push(s, BULK) if out else pull(s, BULK)
-    return push(s, 45 * 1000, 1000, 1) if out else pull(s, 45 * 1000)
+    return push(s, 20 * 1000, 1000, 1) if out else pull(s, 20 * 1000)
 if mode == "serve":
     host = sys.argv[3]; key = secrets.token_hex(8)
     try: l = socket.create_server(("::", 0), family=socket.AF_INET6, dualstack_ipv6=True)
@@ -60,7 +60,7 @@ if mode == "serve":
         try:
             s.settimeout(15); w = line(s)
             if len(w) != 3 or not hmac.compare_digest(w[0], key): return
-            if not seen: seen.append(1); print("\nThe foreign server is here. The result appears THERE, in one to four minutes.", flush=True)
+            if not seen: seen.append(1); print("\nThe foreign server is here. The result appears THERE, in about one minute.", flush=True)
             if w[1] == "tls": s = ctx.wrap_socket(s, server_side=True)
             s.sendall(b"go\n"); work(s, w[2], True); time.sleep(1)
         except (OSError, ValueError): pass
@@ -87,7 +87,7 @@ if mode == "serve":
     print("\nTime is up." if seen else f"\nTime is up and the foreign server never got here. Was the command run there? Does a firewall close port {port}?")
 else:
     host, port, key = sys.argv[3], int(sys.argv[4]), sys.argv[5]; lock = threading.Lock()
-    print("== takes one to four minutes", flush=True)
+    print("== takes about one minute", flush=True)
     try: socket.create_connection((host, port), 10).close()
     except OSError as e: sys.exit(f"The Iran server cannot be reached at port {port} ({type(e).__name__}). Is the command still open there (ten minutes)? Is a firewall in the way?")
     def one(label, tls, what, sni=None):
@@ -101,11 +101,11 @@ else:
             s.close()
         except Exception as e: r = f"no connection: {type(e).__name__} {e}"[:90]
         with lock: print(f"  {label:<34}{r}", flush=True)
-    print("== slowly, 45 seconds"); T = [threading.Thread(target=one, args=a) for a in (("plain, foreign to Iran", False, "up-slow"), ("plain, Iran to foreign", False, "down-slow"), ("TLS, foreign to Iran", True, "up-slow"), ("TLS, Iran to foreign", True, "down-slow"))]
+    print("== slowly, 20 seconds"); T = [threading.Thread(target=one, args=a) for a in (("plain, foreign to Iran", False, "up-slow"), ("plain, Iran to foreign", False, "down-slow"), ("TLS, foreign to Iran", True, "up-slow"), ("TLS, Iran to foreign", True, "down-slow"))]
     [t.start() for t in T]; [t.join() for t in T]
-    print("== 1 MB at once")
+    print("== 500 kB at once")
     for w, word in (("up-bulk", "foreign to Iran"), ("down-bulk", "Iran to foreign")):
-        one("plain, " + word, False, w); one("TLS, " + word, True, w); one("TLS again, " + word, True, w); one("TLS with a name, " + word, True, w, "titan")
+        one("plain, " + word, False, w); one("TLS, " + word, True, w); one("TLS with a name, " + word, True, w, "titan")
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     for i in range(200): u.sendto(key.encode() + b"u" + b"x" * 1100, (host, port)); time.sleep(.002)
     time.sleep(1); u.settimeout(3); n = up = 0
