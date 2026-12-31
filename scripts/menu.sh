@@ -29,6 +29,67 @@ update() {
 }
 remove() { "$T" uninstall; [[ -x $T ]] || exit 0; }
 
+# Target ports (right side of each mapping) of a --forward spec, for the foreign allow-list.
+targets() {
+  local out='' x t IFS=,; local -a parts=($1)
+  for x in "${parts[@]}"; do x=${x%%/*}; t=${x#*=}; out=${out:+$out,}$t; done
+  printf '%s' "$out"
+}
+IRANIP() { sed -n 's/^address *= *"\(.*\)"/\1/p' "$CONF/panel.toml" 2>/dev/null | head -n1; }
+# Build one tunnel from the command line: the Iran half here, the ready command for the foreign server printed.
+make_tunnel() {
+  local tr name port fwd remote s1 s2 ip aport out rc
+  echo "  ${D}Build a tunnel without the web panel: for a foreign server the panel cannot reach.${Z}"
+  choose 'VIP ICMP (works where TCP and UDP are blocked)' \
+         'Spoof (direct, with a forged source address)' \
+         'TITAN UDP (the usual direct tunnel)' \
+         'Raw TCP (direct, carried inside TCP)' \
+         'Reverse TCP (the foreign server dials in)' \
+         'Reverse HEKATON (for long, lossy lines)' \
+         'Another protocol (type its name)'
+  case $c in
+    0) return;;
+    1) tr=vip.icmp;; 2) tr=ip.spoof;; 3) tr=ip.udp;; 4) tr=ip.rawtcp;;
+    5) tr=reverse.tcp;; 6) tr=reverse.hekaton;;
+    7) ask 'Protocol (e.g. ip.gre, vip.udp)' tr; [[ -n $tr ]] || return;;
+  esac
+  ask 'A name for it (Enter = automatic)' name
+  local -a nameo=(); [[ -z $name ]] || nameo=(--name "$name")
+  ip=$(IRANIP); [[ -n $ip ]] || ask 'Public IP of THIS (Iran) server' ip
+  if [[ $tr == reverse.* ]]; then
+    ask 'Tunnel port the foreign server connects to (e.g. 7000)' port
+    ask 'Ports for users, e.g. 443 or 8080=443,2053=2053' fwd
+    [[ -n $port && -n $fwd ]] || { echo "  ${R}A port and at least one forward are needed.${Z}"; return; }
+    out=$("$T" create --transport "$tr" "${nameo[@]}" --role iran --port "$port" --forward "$fwd" 2>&1); rc=$?
+  else
+    ask 'Public IP of the FOREIGN server' remote
+    ask 'Ports for users, e.g. 443 or 8080=443' fwd
+    [[ -n $remote && -n $fwd ]] || { echo "  ${R}The foreign IP and at least one forward are needed.${Z}"; return; }
+    local -a extra=()
+    if [[ $tr == ip.spoof ]]; then
+      echo "  ${D}Forged source addresses. Both providers must let spoofed packets out.${Z}"
+      ask 'Forged source IPs of THIS server (comma separated)' s1
+      ask 'Forged source IPs of the FOREIGN server' s2
+      [[ -n $s1 && -n $s2 ]] || { echo "  ${R}Spoof needs both lists.${Z}"; return; }
+      extra=(--spoof-ips "$s1" --peer-spoof-ips "$s2")
+    fi
+    out=$("$T" create --transport "$tr" "${nameo[@]}" --role iran --remote "$remote" --forward "$fwd" "${extra[@]}" 2>&1); rc=$?
+  fi
+  sed 's/^/  /' <<<"$out"
+  [[ $rc -eq 0 ]] || return
+  aport=$(targets "$fwd")
+  echo; echo "  ${B}Now run this on the FOREIGN server${Z} ${D}(it asks for the pairing token above)${Z}:"
+  if [[ $tr == reverse.* ]]; then
+    echo "  ${E}titan create --transport $tr ${name:+--name $name }--role foreign --server $ip --port $port --token - --allow-ports $aport${Z}"
+  elif [[ $tr == ip.spoof ]]; then
+    echo "  ${E}echo 'TOKEN' | titan create --transport ip.spoof ${name:+--name $name }--role foreign --remote $ip --token - --spoof-ips $s2 --peer-spoof-ips $s1 --allow-ports $aport${Z}"
+    echo "  ${D}Replace TOKEN with the pairing token shown above.${Z}"
+  else
+    echo "  ${E}titan create --transport $tr ${name:+--name $name }--role foreign --remote $ip --token - --allow-ports $aport${Z}"
+  fi
+  echo; echo "  ${D}Then here: titan status ${name:-the tunnel}. Add more ports later: titan port ...${Z}"
+}
+
 [[ $EUID -eq 0 ]] || { echo '  Root privileges required.'; exit 1; }
 trap 'echo; exit 0' INT
 while :; do
@@ -39,8 +100,8 @@ while :; do
     if grep -q '^State.*running' <<<"$s"; then dot "$E" 'The web panel is running'; else dot "$R" 'The web panel is not running'; fi
     printf '  %s%s%s\n' "$B" "$(sed -n 's/^Address *: //p' <<<"$s")" "$Z"
     echo "  ${D}Tunnels, ports and servers: all of it is in the panel.${Z}"
-    choose 'New password' 'Restart the panel (tunnels go on)' Update Uninstall
-    case $c in 1) "$T" panel password;; 2) show panel restart;; 3) update;; 4) remove; continue;; 0) exit 0;; esac
+    choose 'Create a tunnel (command line)' 'New password' 'Restart the panel (tunnels go on)' Update Uninstall
+    case $c in 1) make_tunnel;; 2) "$T" panel password;; 3) show panel restart;; 4) update;; 5) remove; continue;; 0) exit 0;; esac
   elif [[ -f $CONF/node.toml ]]; then
     dot "$E" 'This server is a node'
     echo "  ${D}Everything is done in the web panel on your Iran server.${Z}"

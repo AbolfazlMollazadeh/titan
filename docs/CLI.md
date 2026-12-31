@@ -1,7 +1,8 @@
 # Commands for scripts and repair
 
-**You do not need this page to use TITAN: everything is done in the web panel.** `titan` without arguments shows the address of the panel, makes a new password, updates and
-removes TITAN. The commands below are what the engine offers to the panel, to scripts and for repair. All need root.
+**You do not need this page to use TITAN: everything is done in the web panel.** `titan` without arguments shows the address of the panel, makes a new password, updates,
+removes TITAN, and now also **builds a tunnel from the command line** for a foreign server the panel cannot reach (it walks
+through the protocol, the ports and the addresses, then prints the ready command for the foreign server). The commands below are what the engine offers to the panel, to scripts and for repair. All need root.
 
     titan methods                                                                 # all protocols, what works here and why not
     titan create --transport ip.udp --role iran --remote 198.51.100.2 --forward 443

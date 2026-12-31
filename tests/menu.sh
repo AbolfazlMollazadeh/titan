@@ -17,3 +17,8 @@ n=0; for x in Tunnels 'Port Forwarding' Diagnostics HAProxy; do [[ $o != *"$x"* 
 : >"$W/fo/etc/node.toml"
 o=$(m fo "[('This server is a node',None),('web panel on your Iran server',None),('1. Test the connection',None),('$S','2'),('Leave the panel? (y/N): ','n'),('Press Enter',''),('$S','0')]") && ok 'node: says so, leaving asks first' || bad "node: $o"
 [ -f "$W/fo/etc/node.toml" ] && ok 'No keeps the node' || bad 'node.toml is gone'
+
+# Panel (Iran) server: the command-line tunnel builder, and the ready foreign command it prints.
+printf 'address = "192.0.2.1"\n' >"$W/ir/etc/panel.toml"
+o=$(m ir "[('1. Create a tunnel (command line)',None),('$S','1'),('VIP ICMP',None),('2. Spoof',None),('$S','1'),('name for it','' ),('Public IP of the FOREIGN server','192.0.2.2'),('Ports for users','2053=443'),('Now run this on the FOREIGN server',None),('--role foreign --remote 192.0.2.1 --token - --allow-ports 443',None),('Press Enter',''),('$S','0')]") && ok 'panel menu: builds a tunnel and prints the foreign command' || bad "builder: $o"
+rm -f "$W/ir/etc/panel.toml"

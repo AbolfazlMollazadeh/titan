@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.13 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **The menu of `titan` can now build a tunnel from the command line.** It is for a foreign
+  server the panel cannot reach, as on a line that lets only some protocols through: it asks for
+  the protocol (VIP ICMP, Spoof, TITAN UDP, Raw TCP, Reverse, or any other), the ports and the
+  addresses, makes the Iran end, and prints the ready command for the foreign server. Everything
+  the panel does is unchanged; this is only a way in when the panel's own path to the node is blocked.
+
 ## 0.1.12 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **New tunnel no longer hangs at *Servers* on paths that swallow large packets.** The

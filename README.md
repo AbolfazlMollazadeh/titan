@@ -93,8 +93,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 <div dir="ltr">
 
 ```bash
-sha256sum -c TITAN-v0.1.12-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.12-linux-amd64.tar.gz
-cd TITAN-v0.1.12-linux-amd64 && sudo ./install.sh iran
+sha256sum -c TITAN-v0.1.13-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.13-linux-amd64.tar.gz
+cd TITAN-v0.1.13-linux-amd64 && sudo ./install.sh iran
 ```
 
 </div>
@@ -135,7 +135,7 @@ titan uninstall                    # asks first / اول می‌پرسد
 
 <div dir="rtl">
 
-با فایل دستی: `titan update TITAN-v0.1.12-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
+با فایل دستی: `titan update TITAN-v0.1.13-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
 
 فایل بکاپ کلیدهای خصوصی دارد؛ آن را به کسی ندهید.
 
@@ -220,8 +220,8 @@ At the end it shows the address of the panel. **Save the password; it is not sho
 Get the two files for your processor (`amd64` or `arm64`) from the [download page](https://github.com/AbolfazlMollazadeh/titan/releases/latest) elsewhere, copy them next to each other to the server, then:
 
 ```bash
-sha256sum -c TITAN-v0.1.12-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.12-linux-amd64.tar.gz
-cd TITAN-v0.1.12-linux-amd64 && sudo ./install.sh iran
+sha256sum -c TITAN-v0.1.13-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.13-linux-amd64.tar.gz
+cd TITAN-v0.1.13-linux-amd64 && sudo ./install.sh iran
 ```
 
 Nothing is downloaded this way.
@@ -259,7 +259,7 @@ titan update --rollback            # back to the version before
 titan uninstall                    # asks first
 ```
 
-By hand: `titan update TITAN-v0.1.12-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
+By hand: `titan update TITAN-v0.1.13-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
 
 Details: [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md)
 
