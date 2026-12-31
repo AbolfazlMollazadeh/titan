@@ -348,6 +348,76 @@ impl Vip {
 /// Both servers must be able to send packets with a forged source address, and each
 /// must know the addresses the other claims: what one end puts in `source_ips`, the
 /// other puts in `peer_ips`. Several addresses are used in turn, one per packet.
+/// The shape of a Spoof packet: which header stands between the forged IPv4 header and
+/// the sealed part. Both ends must use the same one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpoofMethod {
+    /// UDP datagrams. The default, and what older tunnels have.
+    #[default]
+    Udp,
+    /// Looks like a connection: a TCP header, PSH and ACK, no handshake.
+    Tcp,
+    /// Looks like ping: an ICMP echo message.
+    Icmp,
+    /// Looks like an IPIP tunnel: nothing between the headers.
+    Ipip,
+    /// Looks like a GRE session.
+    Gre,
+    /// Looks like IPsec ESP: a security parameter index and a number.
+    Esp,
+}
+impl SpoofMethod {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::Udp, "udp"),
+        (Self::Tcp, "tcp"),
+        (Self::Icmp, "icmp"),
+        (Self::Ipip, "ipip"),
+        (Self::Gre, "gre"),
+        (Self::Esp, "esp"),
+    ];
+    pub fn name(self) -> &'static str {
+        Self::ALL[self as usize].1
+    }
+    /// The number in the IPv4 header, unless proto_override says another.
+    pub fn protocol(self) -> u8 {
+        match self {
+            Self::Udp => 17,
+            Self::Tcp => 6,
+            Self::Icmp => 1,
+            Self::Ipip => 4,
+            Self::Gre => 47,
+            Self::Esp => 50,
+        }
+    }
+    /// Bytes of IPv4 and method header before the sealed part.
+    pub fn front(self) -> usize {
+        match self {
+            Self::Udp | Self::Icmp | Self::Esp => 28,
+            Self::Tcp => 40,
+            Self::Ipip => 20,
+            Self::Gre => 24,
+        }
+    }
+    /// Whether the shape has ports; only then spoof_port is a port on the wire.
+    pub fn ports(self) -> bool {
+        matches!(self, Self::Udp | Self::Tcp)
+    }
+}
+impl FromStr for SpoofMethod {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        // The names of the specification this follows, for those who know them.
+        let s = match s {
+            "zura" => "udp",
+            "rawtcp" | "raw-tcp" => "tcp",
+            "ip-in-ip" => "ipip",
+            x => x,
+        };
+        choice(&Self::ALL, "spoof_method", s)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Spoof {
@@ -357,9 +427,13 @@ pub struct Spoof {
     /// Forged source addresses of the other end; packets from anywhere else are dropped.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub peer_ips: Vec<Ipv4Addr>,
-    /// UDP source port of the forged packets; 0 = the tunnel port.
+    /// Source port of the forged packets; 0 = the tunnel port. Without ports it is
+    /// still the seed of the ESP index and the ICMP identifier.
     #[serde(skip_serializing_if = "is_default")]
     pub source_port: u16,
+    /// The shape of the packets; omitted = UDP, as before.
+    #[serde(skip_serializing_if = "is_default")]
+    pub method: SpoofMethod,
 }
 /// Most forged addresses of one end; the packet filter names each of them.
 pub const MAX_SPOOF_IPS: usize = 64;
@@ -554,7 +628,7 @@ impl Options {
                 return Err("Spoof needs the real address of the other server as its peer".into());
             }
         } else if self.spoof != Spoof::default() {
-            return Err("spoof_ips, peer_spoof_ips and spoof_port belong to Spoof tunnels".into());
+            return Err("spoof_ips, peer_spoof_ips, spoof_port and spoof_method belong to Spoof tunnels".into());
         }
         if self.error_correction != Correction::default()
             && !matches!(k, Transport::Udp | Transport::Spoof)
@@ -582,7 +656,9 @@ impl Options {
         if self.mode == Profile::Gaming && self.workers > 1 {
             return Err("gaming mode works with one worker; leave workers at 0 or choose another mode".into());
         }
-        if self.protocol != 0 && Some(self.protocol) != protocol(k) {
+        // A Spoof packet is written here whole, so its number may be any: the header
+        // keeps the shape of its method, only the number in the IPv4 header changes.
+        if self.protocol != 0 && k != Transport::Spoof && Some(self.protocol) != protocol(k) {
             return Err(format!(
                 "proto_override: {name} always is IP protocol {}; other numbers would only break it",
                 protocol(k).unwrap_or(0)
@@ -694,6 +770,7 @@ mod tests {
             source_ips: parse_spoof_ips("198.51.100.1, 198.51.100.2").unwrap(),
             peer_ips: parse_spoof_ips("203.0.113.9").unwrap(),
             source_port: 443,
+            ..Spoof::default()
         };
         assert!(Options { spoof: good.clone(), ..Options::default() }.validate(&t).is_ok());
         // The same settings on another protocol, a pool and learn_peer are refused.
@@ -701,7 +778,7 @@ mod tests {
         assert!(Options { spoof: good.clone(), ..Options::default() }.validate(&udp).is_err());
         let pooled = Options { spoof: good.clone(), pool: vec!["192.0.2.1".parse().unwrap()], ..Options::default() };
         assert!(pooled.validate(&t).unwrap_err().contains("IP pool"));
-        let learn = Options { spoof: good, learn_peer: true, side: Some(Side::Server), ..Options::default() };
+        let learn = Options { spoof: good.clone(), learn_peer: true, side: Some(Side::Server), ..Options::default() };
         assert!(learn.validate(&t).unwrap_err().contains("learn_peer"));
         for bad in ["127.0.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "198.51.100.1,198.51.100.1", "x"] {
             assert!(parse_spoof_ips(bad).is_err(), "{bad}");
@@ -713,12 +790,22 @@ mod tests {
                 source_ips: vec!["198.51.100.1".parse().unwrap()],
                 peer_ips: vec!["203.0.113.9".parse().unwrap()],
                 source_port: 443,
+                method: SpoofMethod::Tcp,
             },
             ..Options::default()
         })
         .unwrap();
         let back: Options = toml::from_str(&text).unwrap();
         assert_eq!(back.spoof.source_port, 443);
+        assert_eq!(back.spoof.method, SpoofMethod::Tcp);
+        // Every shape is a setting of Spoof alone; a number of its own is allowed there.
+        for (method, name) in SpoofMethod::ALL {
+            assert_eq!(name.parse::<SpoofMethod>().unwrap(), method);
+            let o = Options { spoof: Spoof { method, ..good.clone() }, protocol: 58, ..Options::default() };
+            assert!(o.validate(&t).is_ok(), "{name}");
+            assert!(o.validate(&udp).is_err(), "{name} on udp");
+        }
+        assert!("dns".parse::<SpoofMethod>().is_err());
         assert_eq!(back.spoof.peer_ips[0].to_string(), "203.0.113.9");
     }
     #[test]

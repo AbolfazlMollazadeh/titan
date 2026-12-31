@@ -366,8 +366,10 @@ pub async fn tunnel(app: &Arc<App>, key: &str, what: &str, data: Value) -> Answe
             let mut node_changes = c.node.clone();
             // The tunnel port and the key exist on both ends.
             for (k, v) in &c.here {
-                if (matches!(k.as_str(), "port" | "key" | "engine" | "error_correction")
-                    || Vip::SHARED.contains(&k.as_str()))
+                if (matches!(
+                    k.as_str(),
+                    "port" | "key" | "engine" | "error_correction" | "spoof_method" | "proto_override"
+                ) || Vip::SHARED.contains(&k.as_str()))
                     && !node_changes.iter().any(|(x, _)| x == k)
                 {
                     node_changes.push((k.clone(), v.clone()));

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* The experimental Direct protocol gained more packet shapes, chosen in the panel.
+* *Find the best tunnel*, as in 0.1.9.
+
 ## 0.1.9 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * *Find the best tunnel*, as in 0.1.8, with the full release notes; also a new

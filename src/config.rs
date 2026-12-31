@@ -551,6 +551,11 @@ impl Tunnel {
     pub fn side(&self) -> Side {
         self.options.side(self.transport, self.role)
     }
+    /// Bytes added per packet; a Spoof tunnel's shape decides its header.
+    pub fn overhead(&self, key: bool) -> u32 {
+        let base = self.transport.overhead(key);
+        if self.transport == Transport::Spoof { base - 28 + self.options.spoof.method.front() as u32 } else { base }
+    }
     /// The server end may leave the address of its client open.
     fn open_peer(&self) -> bool {
         self.transport.has_session() && self.options.learn_peer && self.side() == Side::Server
@@ -798,6 +803,7 @@ impl Tunnel {
                 "spoof_ips" => o.spoof.source_ips = crate::options::parse_spoof_ips(value)?,
                 "peer_spoof_ips" => o.spoof.peer_ips = crate::options::parse_spoof_ips(value)?,
                 "spoof_port" => o.spoof.source_port = if auto { 0 } else { num(key, v)? },
+                "spoof_method" => o.spoof.method = if auto { Default::default() } else { v.parse()? },
                 "nic" | "interface" => o.nic = if auto { None } else { Some(v.into()) },
                 "error_correction" => o.error_correction = if auto { Default::default() } else { v.parse()? },
                 "learn_peer" => o.learn_peer = num(key, v)?,
@@ -966,6 +972,7 @@ impl Tunnel {
                 "spoof_port",
                 if o.spoof.source_port == 0 { "auto".into() } else { o.spoof.source_port.to_string() },
             ));
+            v.push(("spoof_method", o.spoof.method.name().into()));
         }
         if t.has_session() && t != Transport::Spoof && self.side() == Side::Server {
             v.push(("learn_peer", o.learn_peer.to_string()));
@@ -1179,10 +1186,14 @@ pub mod tests {
         t.apply("spoof_ips", "198.51.100.1,198.51.100.2").unwrap();
         t.apply("peer_spoof_ips", "203.0.113.9").unwrap();
         t.apply("spoof_port", "443").unwrap();
+        t.apply("spoof_method", "tcp").unwrap();
+        assert!(t.apply("spoof_method", "dns").is_err());
         let shown: std::collections::HashMap<_, _> = t.settings().into_iter().collect();
         assert_eq!(shown["spoof_ips"], "198.51.100.1,198.51.100.2");
         assert_eq!(shown["peer_spoof_ips"], "203.0.113.9");
         assert_eq!(shown["spoof_port"], "443");
+        assert_eq!(shown["spoof_method"], "tcp");
+        assert_eq!(t.overhead(false), 40 + 32);
         assert_eq!("spoof".parse::<Transport>().unwrap(), Transport::Spoof);
         assert_eq!(Transport::Spoof.name(), "spoof");
     }

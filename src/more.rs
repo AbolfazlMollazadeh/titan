@@ -8,7 +8,7 @@ use titan_core::{probe, status, system};
 
 /// Settings that `create` takes as options of their own, with the name `set` knows them by.
 /// Those of the VIP family have the same name in both places.
-const OPTIONS: [(&str, &str); 29] = [
+const OPTIONS: [(&str, &str); 30] = [
     ("side", "role"),
     ("tun_name", "tun_name"),
     ("tun_ip", "tun_ip"),
@@ -38,6 +38,7 @@ const OPTIONS: [(&str, &str); 29] = [
     ("spoof_ips", "spoof_ips"),
     ("peer_spoof_ips", "peer_spoof_ips"),
     ("spoof_port", "spoof_port"),
+    ("spoof_method", "spoof_method"),
 ];
 pub fn setting(option: &str) -> Option<&'static str> {
     let vip = || Vip::KEYS.into_iter().find(|k| *k == option);

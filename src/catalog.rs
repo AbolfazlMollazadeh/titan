@@ -217,7 +217,7 @@ pub const SPOOF: Method = Method {
     engine: 1,
     security: "noise-ikpsk2-aes256gcm",
     place: Place::Userspace,
-    summary: "Encrypted IP tunnel in UDP packets with forged source addresses, both ways.               Both servers must be able to send spoofed packets.",
+    summary: "Encrypted IP tunnel in crafted packets with forged source addresses, both ways.               Both servers must be able to send spoofed packets.",
     blocked: None,
 };
 

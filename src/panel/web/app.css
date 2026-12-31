@@ -119,6 +119,12 @@ hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 .nr .bd,.pick .bd{flex:1;min-width:0}.nr .nm{display:flex;gap:8px;align-items:baseline;font-weight:500;flex-wrap:wrap;line-height:1.4}.nr .nm small{font-weight:400;color:var(--t2);font-size:12px}.nr .ln{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--t2);flex-wrap:wrap;margin-top:1px}
 .ck{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;flex:none;box-shadow:inset 0 0 0 1.5px rgba(var(--q212),0.28);color:transparent;transition:background .15s,color .15s}[aria-checked=true]>.ck{background:var(--ice);color:var(--ink);box-shadow:none}
 .pick{display:grid;gap:8px}.pick b{display:block;font-weight:500;line-height:1.4}.pick small{display:block;font-size:12px;color:var(--t2);margin-top:1px}
+/* The packet shapes of a Spoof tunnel: one grouped card, rows joined, as drawn. */
+.pick.shapes{gap:0;border-radius:16px;overflow:hidden;background:rgba(var(--o),0.031)}
+.pick.shapes label{border:0;border-radius:0;background:none;padding:13px 16px}
+.pick.shapes label+label{box-shadow:inset 0 1px 0 var(--line)}
+.pick.shapes label:has(:checked){background:var(--sel)}
+.pick.shapes b{font-size:15px}
 .pick input{appearance:none;-webkit-appearance:none;order:9;width:20px;height:20px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1.5px rgba(var(--q212),0.28);cursor:inherit}.pick input:checked{background:radial-gradient(circle,var(--ink) 0 4px,var(--ice) 4.6px);box-shadow:none}.pick>label>span:empty{display:none}
 .swrow{display:flex;align-items:center;gap:14px;margin-top:20px}.swrow.sp{justify-content:space-between;margin:0}.swrow.sp p{color:var(--t2);margin-top:4px;max-width:60ch}
 .lab{display:block;font-size:12.5px;color:var(--t2);margin-bottom:7px}.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:8px}

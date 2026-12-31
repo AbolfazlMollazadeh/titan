@@ -158,8 +158,8 @@ fn shaper_ms(t: &Tunnel) -> f64 {
 
 /// What is left for a packet inside when `outer` bytes fit on the way.
 fn inner_mtu(t: &Tunnel, d: &Direct, outer: u32) -> u32 {
-    let head = t.transport.overhead(d.key.is_some())
-        + t.options.socks.as_ref().map_or(0, |_| if d.remote.is_ipv6() { 22 } else { 10 });
+    let head =
+        t.overhead(d.key.is_some()) + t.options.socks.as_ref().map_or(0, |_| if d.remote.is_ipv6() { 22 } else { 10 });
     let min = if t.transport.inner_v6() { 1280 } else { 576 };
     let outer = if t.transport.is_vip() { outer.min(VIP_MTU + head) } else { outer };
     let userspace = t.transport.is_plane() || t.transport == Transport::Eoip;
@@ -408,7 +408,7 @@ pub async fn path(
     };
     out["path_mtu"] = serde_json::json!(outer);
     let Some((t, d)) = tunnel else { return Ok(out) };
-    let overhead = t.transport.overhead(d.key.is_some());
+    let overhead = t.overhead(d.key.is_some());
     let mtu = st.info().mtu.ok_or("the tunnel is not running")?;
     let mut inner = Pinger::new(d.peer_address, Some(d.address.ip), Some(&t.iface())).map_err(|e| e.to_string())?;
     let alive = inner.ping(Duration::from_secs(2)).await.is_some();
@@ -431,7 +431,7 @@ pub fn shape(t: &Tunnel, d: &Direct) -> Result<(), String> {
     let mut nl = Netlink::new().map_err(|e| nl_err("netlink", &e))?;
     let l = nl.link(ifname).map_err(|e| nl_err("netlink", &e))?.ok_or("interface vanished")?;
     let mtu = f64::from(l.mtu);
-    let inner = mtu / (mtu + f64::from(t.transport.overhead(d.key.is_some())));
+    let inner = mtu / (mtu + f64::from(t.overhead(d.key.is_some())));
     let rate = d.rate_limit.map(|m| (f64::from(m) * 125_000.0 * inner) as u32);
     nl.set_rate(l.index, rate, shaper_ms(t)).map_err(|e| nl_err("cannot set the rate limit", &e))
 }

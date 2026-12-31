@@ -1135,7 +1135,7 @@ impl Engine {
             if let Some(d) = &t.direct {
                 let ep = direct::outer_endpoint(&t, d)?;
                 discover::check_conflicts(&t.iface(), d.address, &d.routes)?;
-                let head = t.transport.overhead(d.key.is_some());
+                let head = t.overhead(d.key.is_some());
                 info["source"] = json!(ep.local);
                 info["interface"] = json!(ep.interface);
                 info["tunnel_interface"] = json!(t.iface());
