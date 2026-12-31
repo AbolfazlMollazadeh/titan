@@ -45,7 +45,7 @@ Without a suffix a forward is TCP; for `hekaton` and IP tunnels it can be `/udp`
 | `port ...` | port forwarding rules, see below |
 | `bench NAME`, `diagnose [IP]`, `discover [IP]` | measure, look for bottlenecks, addresses |
 | `kernel [upgrade]`, `accel [enable\|disable]` | `docs/KERNEL.md` |
-| `panel ...`, `node ...` | `docs/PANEL.md`. On a node: `titan node join CODE \| status \| test \| leave` |
+| `panel ...`, `node ...` | `docs/PANEL.md`. On a node: `titan node join CODE [--force] \| status \| test \| leave`. A node belongs to one panel in one role: joining another is refused unless `--force` moves it deliberately |
 | `update ARCHIVE [--check] \| --rollback [--old-config]`, `backup FILE`, `restore FILE`, `uninstall` | `docs/INSTALL.md` |
 | `check-config [DIR]`, `purge`, `version` | |
 
@@ -102,13 +102,12 @@ A change that fails to apply restores the previous settings.
 | `busy_poll_us` | TITAN UDP and ICMP: 0 = off, up to 100000. Costs CPU time also while nothing happens |
 | `offload` | TITAN UDP and ICMP: `false` stops handing large packets to the kernel |
 | `socks_proxy`, `socks_auth` | TITAN UDP, client: SOCKS5 server `ADDRESS:PORT` that relays UDP, and its login. Give it as `socks_auth=-` and type it; it is never shown again |
-| `proto_override` | 0, or the number the method has anyway. Others are refused |
 | `nic` | network interface towards the peer; default: the routing table |
 | `learn_peer` | TITAN UDP and ESP, server: follow the client to a new address after it has proven its identity |
 | `spoof_ips`, `peer_spoof_ips` | Spoof only, both required: the forged source addresses of this end and of the other end, comma separated (several are used in turn). What one end puts in `spoof_ips`, the other puts in `peer_spoof_ips` |
 | `spoof_port` | Spoof only: source port of the forged packets; `auto` = the tunnel port |
 | `spoof_method` | Spoof only: the packet shape, the same at both ends: `udp` (the default), `tcp`, `icmp`, `ipip`, `gre` or `esp` |
-| `proto_override` | Spoof only in effect: another IP protocol number; the shape stays, only the number changes. `auto` = the shape's own; the same at both ends |
+| `proto_override` | Another IP protocol number, 0-255; `auto` (0) = the method's own. Only Spoof may really change it: the shape stays, only the number in the header changes, and it must be the same at both ends. Other methods are refused a number that is not theirs |
 | `error_correction` | TITAN UDP, Spoof and VIP: `auto`, `strong` or `off` |
 | `engine` | who forwards the ports: `titan`, `nftables` or `haproxy`. Set it on both ends |
 | `flow_offload` | with nftables: use the kernel's flow table |
@@ -126,12 +125,23 @@ A change that fails to apply restores the previous settings.
     titan create --transport vip.tcp --role foreign --remote 203.0.113.2 --token -
 
 Spoof, with the forged addresses of both ends (Iran claims 198.51.100.1, the foreign
-server claims 203.0.113.9; both providers must let spoofed packets out):
+server claims 203.0.113.9; both providers must let spoofed packets out). `--remote` is
+the real address of the other server. Both lists are required, and the foreign end swaps
+them; `spoof_method`, `spoof_port` and `proto_override` (if given) are the same at both
+ends. Creating it on Iran prints the peer settings and the ready-to-run foreign command
+(the pairing token is given on standard input, `--token -`, never in the command):
 
     titan create --transport ip.spoof --role iran --remote 203.0.113.2 --forward 443 \
-        --set spoof_ips=198.51.100.1 --set peer_spoof_ips=203.0.113.9 --set spoof_port=443
+        --set spoof_ips=198.51.100.1 --set peer_spoof_ips=203.0.113.9 \
+        --set spoof_method=udp --set spoof_port=443
     titan create --transport ip.spoof --role foreign --remote 198.51.100.2 --token - \
-        --set spoof_ips=203.0.113.9 --set peer_spoof_ips=198.51.100.1 --set spoof_port=443
+        --set spoof_ips=203.0.113.9 --set peer_spoof_ips=198.51.100.1 \
+        --set spoof_method=udp --set spoof_port=443
+
+The same settings can be given as options of their own instead of `--set`:
+`--spoof-ips`, `--peer-spoof-ips`, `--spoof-method`, `--spoof-port` and
+`--proto-override`. Spoof settings on another transport, a missing list, a bad address
+or method and a `proto_override` outside 0-255 are refused before the engine is asked.
 
 A setting a method cannot use is refused with the reason, not stored and ignored.
 

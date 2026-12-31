@@ -1305,7 +1305,7 @@ function editBalancer(g) {
       h("div", { class: "field" }, h("span", {}, "Tunnels"), box),
       h("div", { class: "field" }, h("span", {}, "Who gets a new user"), choose("strategy", v.strategy, Object.entries(STRAT).map(([k, x]) => [k, x[0]]), { onchange: e => { v.strategy = e.target.value; d.querySelector("[data-say=strat]").textContent = STRAT[v.strategy][1]; d.querySelector("[data-loss]").hidden = v.strategy !== "failover"; paint(); } }), h("small", { "data-say": "strat", class: "t2" }, STRAT[v.strategy][1])),
       h("div", { "data-loss": true, hidden: v.strategy !== "failover" }, lossField(v)),
-      h("details", { open: !!g?.bind }, h("summary", {}, "Advanced"), h("div", { style: { "padding-top": "10px" } }, field("Listen address", input("bind", g?.bind || ""), "Empty = all addresses of the Iran server.")))), foot(btn("Cancel", shut, "k"), go2));
+      h("details", { class: "adv" }, h("summary", {}, "Advanced", g?.bind && h("span", { class: "bdg" }, "set")), h("div", { style: { "padding-top": "10px" } }, field("Listen address", input("bind", g?.bind || ""), "Empty = all addresses of the Iran server.")))), foot(btn("Cancel", shut, "k"), go2));
     paint();
   });
 }

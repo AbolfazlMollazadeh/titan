@@ -1,4 +1,4 @@
-# Known limitations of 0.1.10
+# Known limitations of 0.1.11
 
 **Experimental, not a production release.** All results come from network emulation and virtual
 machines, none from a real line between two countries.
