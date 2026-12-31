@@ -2,7 +2,7 @@
 # What does the line between two servers let through? For lines on which nodes connect and then fall silent.
 # First on one server, without anything behind it; it shows the command for the other one, which makes the calls:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/scripts/line-check.sh)
-# Opens one port for ten minutes, sends about 4 MB, changes nothing. Addresses are left out of the result.
+# Opens one port for ten minutes, sends about 8 MB, changes nothing. Addresses are left out of the result.
 set -u
 [[ $EUID -eq 0 ]] || { echo 'run as root (sudo -i first)'; exit 1; }
 command -v python3 >/dev/null || { echo 'python3 is missing on this server'; exit 1; }
@@ -40,6 +40,14 @@ def pull(s, total):
         if not b: return n, last - t0, "ended"
         n += len(b); last = time.time()
     return n, last - t0, "complete"
+PORTS = (443, 80, 8443)
+# IP protocols without ports, each with the start its packets have.
+RAW = {47: ("GRE", b"\0\0\x08\0"), 4: ("IPIP", b"\x45\0\x04\0\0\0\0\0\x40\x11\0\0\x0a\x09\x09\x01\x0a\x09\x09\x02"), 50: ("ESP", b"\0\0\x30\x39\0\0\0\x01"), 58: ("Bare IP", b"\x80\0\0\0\0\0\0\0")}
+def raw(n): return socket.socket(socket.AF_INET, socket.SOCK_RAW, n)
+def echo(kind, n): b = struct.pack("!BBHHH", kind, 0, 0, 7, n & 0xffff); return b
+def closed(b):  # checksum of ICMP
+    x = sum(struct.unpack(f"!{len(b) // 2}H", b)); x = (x >> 16) + (x & 0xffff); x += x >> 16
+    return b[:2] + struct.pack("!H", ~x & 0xffff) + b[4:]
 def line(s):
     b = b""
     while not b.endswith(b"\n") and len(b) < 100:
@@ -68,21 +76,40 @@ if mode == "serve":
             s.sendall(b"go\n"); work(s, w[2], True); time.sleep(1)
         except (OSError, ValueError): pass
         finally: s.close()
-    def udp():
+    def udp(u):
         got = {}
         while True:
             b, a = u.recvfrom(2000)
             if b[:16] != key.encode(): continue
             if b[16:17] == b"?": 
-                for i in range(200): u.sendto(key.encode() + b"d" + struct.pack("!H", got.get(a, 0)) + b"x" * 1100, a); time.sleep(.002)
+                for i in range(34): u.sendto(key.encode() + b"d" + struct.pack("!H", got.get(a, 0)) + b"x" * 1100, a); time.sleep(.002)
             else: got[a] = got.get(a, 0) + 1
-    threading.Thread(target=udp, daemon=True).start()
+    threading.Thread(target=udp, args=(u,), daemon=True).start()
+    def protocol(n):
+        s = raw(n); got = {}; told = {}; head = RAW[n][1]
+        while True:
+            b, a = s.recvfrom(3000); b = b[(b[0] & 15) * 4 + len(head):]; a = a[0]
+            if b[:16] != key.encode() or b[16:17] not in (b"u", b"?"): continue
+            if b[16:17] == b"u": got[a] = got.get(a, 0) + 1
+            elif time.time() - told.get(a, 0) > 5:
+                told[a] = time.time()
+                for i in range(100): s.sendto(head + key.encode() + b"d" + struct.pack("!H", got.get(a, 0)) + b"x" * 1001, (a, 0)); time.sleep(.002)
+    for n in RAW: threading.Thread(target=protocol, args=(n,), daemon=True).start()
+    more = []
+    for q in PORTS:
+        try: more.append(socket.create_server(("0.0.0.0", q)))
+        except OSError: print(f"(port {q} is in use here and is left out)")
+    try: v = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); v.bind(("0.0.0.0", 443)); threading.Thread(target=udp, args=(v,), daemon=True).start()
+    except OSError: pass
     print(f"Now run this on the {FAR.upper()} server, within ten minutes, and send what it prints THERE:\n")
     print(f"bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/scripts/line-check.sh) {host} {port} {key}\n", flush=True)
-    print(f"Nothing more happens here until then. Port {port} is open meanwhile, TCP and UDP. Ctrl-C ends it.", flush=True)
+    print(f"Nothing more happens here until then. Port {port} is open meanwhile, and 443, 80, 8443 if they were free. Ctrl-C ends it.", flush=True)
     l.settimeout(5); end = time.time() + 600; slots = threading.Semaphore(16)
     def held(s):
         with slots: one(s)
+    def extra(l):
+        while True: s, _ = l.accept(); threading.Thread(target=held, args=(s,), daemon=True).start()
+    for x in more: threading.Thread(target=extra, args=(x,), daemon=True).start()
     while time.time() < end:
         try: s, _ = l.accept()
         except TimeoutError: continue
@@ -93,7 +120,7 @@ else:
     print("== takes about one minute", flush=True)
     try: socket.create_connection((host, port), 10).close()
     except OSError as e: sys.exit(f"The other server cannot be reached at port {port} ({type(e).__name__}). Is the command still open there (ten minutes)? Is a firewall in the way?")
-    def one(label, tls, what, sni=None):
+    def one(label, tls, what, sni=None, port=port):
         try:
             t = time.time(); s = socket.create_connection((host, port), 10); rtt = (time.time() - t) * 1000
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1); s.sendall(f"{key} {'tls' if tls else 'tcp'} {what}\n".encode())
@@ -109,14 +136,37 @@ else:
     print("== 500 kB at once")
     for w, word in (("up-bulk", f"{HERE} to {FAR}"), ("down-bulk", f"{FAR} to {HERE}")):
         one("plain, " + word, False, w); one("TLS, " + word, True, w); one("TLS with a name, " + word, True, w, "titan")
-    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    for i in range(200): u.sendto(key.encode() + b"u" + b"x" * 1100, (host, port)); time.sleep(.002)
-    time.sleep(1); u.settimeout(3); n = up = 0
-    u.sendto(key.encode() + b"?", (host, port))
-    try:
-        while n < 200: b = u.recv(2000); n += 1; up = struct.unpack("!H", b[17:19])[0]
-    except TimeoutError: pass
-    print(f"== UDP: {up if n else '?'} of 200 packets to {FAR}, {n} of 200 back")
+    print("== the same with TLS on well-known ports")
+    T = [threading.Thread(target=one, args=(f"{q}, {x} to {y}", True, w, None, q)) for q in PORTS for w, x, y in (("up-bulk", HERE, FAR), ("down-bulk", FAR, HERE))]
+    [t.start() for t in T]; [t.join() for t in T]
+    print(f"== without connections: packets of 1 kB that arrived, of 100    {HERE} to {FAR}   {FAR} to {HERE}")
+    ip = socket.gethostbyname(host)
+    def packets(label, s, to, head, skip):
+        try:
+            for i in range(100): s.sendto(head + key.encode() + b"u" + b"x" * 1003, to); time.sleep(.004)
+            time.sleep(.5); s.settimeout(3); n = 0; up = "?"
+            for i in range(3): s.sendto(head + key.encode() + b"?", to)
+            end = time.time() + 6
+            while n < 100 and time.time() < end:
+                b, a = s.recvfrom(3000)
+                if a[0] != ip: continue
+                if skip: b = b[(b[0] & 15) * 4 + len(head):]
+                if b[:17] == key.encode() + b"d": n += 1; up = struct.unpack("!H", b[17:19])[0]
+        except TimeoutError: pass
+        except OSError as e: label += f" ({e.strerror})"
+        with lock: print(f"  {label:<34}{up!s:>28}{n:>18}", flush=True)
+    def ping():
+        s = raw(1); s.settimeout(2); n = 0; mark = key.encode() + b"p" * 984
+        for i in range(100): s.sendto(closed(echo(8, i) + mark), (ip, 0)); time.sleep(.004)
+        try:
+            while n < 100:
+                b, a = s.recvfrom(3000)
+                if a[0] == ip and b[(b[0] & 15) * 4] == 0 and b.endswith(mark): n += 1
+        except TimeoutError: pass
+        with lock: print(f"  {'ICMP (there and back)':<34}{n:>28}{n:>18}", flush=True)
+    U = lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    packets(f"UDP {port}", U(), (ip, port), b"", 0); packets("UDP 443", U(), (ip, 443), b"", 0); ping()
+    for n, (name, head) in RAW.items(): packets(name, raw(n), (ip, 0), head, 1)
 P
 if [[ $# -eq 0 ]]; then
   H=$(sed -n 's/^address *= *"\(.*\)"/\1/p' /etc/titan/tunnels/panel.toml /etc/titan/panel.toml 2>/dev/null | head -n1); [[ -n $H ]] || H=$(hostname -I | awk '{print $1}')
