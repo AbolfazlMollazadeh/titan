@@ -1,3 +1,8 @@
+# Test results of 0.1.12
+
+A line that drops every packet over 1400 bytes was emulated between two servers (`tests/fleet.sh narrow`): 0.1.10 hangs for 40 seconds at *Servers*; 0.1.12 passes 9 of 9, also with a node of 0.1.10. `tests/panel.sh`: 120 of 120.
+Only the panel's own connections are covered. Not tested on a real line; the way of the join command over GitHub was not tested.
+
 # Test results of 0.1.8
 
 New is *Find the best tunnel*; protocols and engine are those of 0.1.6. Run on 0.1.8:

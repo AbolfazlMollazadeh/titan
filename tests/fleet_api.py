@@ -1,5 +1,5 @@
 """Requests of fleet.sh: servers i1 (panel) and i2 in Iran, f1 and f2 abroad."""
-import http.client, json, ssl, subprocess, sys, time, os, signal
+import http.client, json, re, ssl, subprocess, sys, time, os, signal
 W, PW, NS, stage = sys.argv[1:5]
 HERE = os.path.dirname(os.path.abspath(__file__)); BIN = os.environ.get("TITAN_BIN", HERE + "/../target/release/titan")
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
@@ -254,4 +254,13 @@ if stage == "narrow":
     t = time.time(); n, d = c.post("compare", {"iran": 0, "node": F2, "dry": True}); s = time.time() - t
     ok("the servers of a new tunnel are asked all the same", n == 200 and s < 8, (n, round(s, 1), d if n != 200 else len(json.dumps(d))))
     t = time.time(); n, d = c.post("plan", {"iran": 0, "node": F2, "transport": "rawtcp"}); ok("and the tunnel is planned", n == 200 and time.time() - t < 8, (n, round(time.time() - t, 1), d))
+    # A removed node goes on calling. Its server must still be able to fetch the command.
+    e = {**os.environ, "TITAN_CONFIG": f"{W}/x/ghost/tunnels", "TITAN_RUN": f"{W}/x/ghost"}; os.makedirs(e["TITAN_CONFIG"], exist_ok=True)
+    AG = os.path.dirname(BIN) + "/titan-agent"; ns = ["nsenter", f"--net=/run/netns/{NS}f1"]; d = c.post("nodes", {"name": "Ghost"})[1]
+    r = subprocess.run([*ns, AG, "join", "-", "--no-start"], input="titan node join " + d["code"] + "\n", capture_output=True, text=True, env=e); ok("the whole command is taken as the code", r.returncode == 0, r.stderr)
+    d = c.post("nodes", {"name": "Ghost"})[1]; url = re.search(r"https://\S+/join/\S+", d["command"])[0]
+    for i in range(8):
+        a = subprocess.Popen([*ns, AG, "run"], env=e, stderr=subprocess.DEVNULL); time.sleep(.7); a.kill(); a.wait()
+    seen = subprocess.run(f"grep -c 'Node refused' {W}/i1/plog", shell=True, capture_output=True, text=True).stdout.strip()
+    r = run("f1", "curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", url); ok("a node that is refused again and again locks nobody out", int(seen) >= 6 and r.stdout == "200", (seen, r.stdout))
     print("answer of the node:", len(json.dumps(c.get(f"servers/{F2}/capabilities"))), "bytes")

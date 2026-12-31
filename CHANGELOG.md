@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.12 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **New tunnel no longer hangs at *Servers* on paths that swallow large packets.** The
+  panel and its nodes talk in small segments. Updating the panel is enough.
+* A node that was removed from the panel and keeps calling no longer locks its server
+  out (error 429 of the join command).
+* The join command shows its progress, gives up on a stalled download and then takes the
+  same package from GitHub, checked against the panel's checksum.
+* `titan node join` and the installer also take the whole command where a code is asked for.
+
 ## 0.1.11 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * The experimental Direct protocol can now also be created from the command line

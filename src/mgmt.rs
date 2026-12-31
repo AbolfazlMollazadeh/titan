@@ -48,7 +48,8 @@ impl Code {
     }
     pub fn decode(s: &str) -> Result<Self, String> {
         let bad = || "invalid join code: copy it again from the panel".to_string();
-        let s = s.trim();
+        // The whole command of the panel is as good as the code in it.
+        let s = s.split_whitespace().find(|w| w.starts_with("titannode")).unwrap_or_default();
         let (role, s) = match s.strip_prefix(PREFIX_IRAN) {
             Some(s) => (Role::Iran, s),
             None => (Role::Foreign, s.strip_prefix(PREFIX).ok_or_else(bad)?),

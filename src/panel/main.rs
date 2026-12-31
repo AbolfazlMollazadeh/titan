@@ -70,6 +70,9 @@ fn socket() -> PathBuf {
 
 // ---------------------------------------------------------------- service
 
+/// Bytes in one TCP segment of the panel: fits paths of 1280 bytes, and IPv6.
+const SEGMENT: u32 = 1200;
+
 async fn listen(c: &Config) -> Result<TcpListener> {
     let any = |v6| if v6 { "::".parse().expect("constant") } else { std::net::IpAddr::from([0, 0, 0, 0]) };
     let first = c.bind.unwrap_or(any(true));
@@ -83,6 +86,9 @@ async fn listen(c: &Config) -> Result<TcpListener> {
             s.set_only_v6(c.bind.is_some())?;
         }
         s.set_reuse_address(true)?;
+        // On some long paths large packets vanish without a word: a node looks online and
+        // no long answer ever arrives. Small segments, both ways, cost next to nothing here.
+        let _ = s.set_tcp_mss(SEGMENT);
         s.bind(&std::net::SocketAddr::new(a, c.port).into())?;
         s.listen(256)?;
         TcpListener::from_std(s.into())

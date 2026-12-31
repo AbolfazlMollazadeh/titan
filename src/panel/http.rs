@@ -100,12 +100,7 @@ pub async fn serve(app: Arc<App>, l: TcpListener) {
             let hello = LazyConfigAcceptor::new(rustls::server::Acceptor::default(), s);
             let Ok(Ok(start)) = tokio::time::timeout(Duration::from_secs(10), hello).await else { return };
             let node = start.client_hello().alpn().is_some_and(|mut a| a.any(|p| p == mgmt::ALPN));
-            let ip = addr.ip().to_canonical();
             if node {
-                if let Some(secs) = lock(&app.gate).wait(ip) {
-                    eprintln!("Node connection from {ip} dropped: too many failed attempts, {secs} seconds to wait");
-                    return;
-                }
                 titan_core::reverse::tune_link(&start.io);
                 let Ok(Ok(s)) =
                     tokio::time::timeout(Duration::from_secs(10), start.into_stream(app.node_tls.clone())).await

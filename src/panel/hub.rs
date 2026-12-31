@@ -151,14 +151,10 @@ pub async fn serve(app: Arc<App>, s: tokio_rustls::server::TlsStream<TcpStream>,
         let fp = pki::fingerprint(c.peer_certificates()?.first()?);
         let h: Hello = mgmt::read(&mut s, mgmt::SMALL).await.ok()?;
         let r = recognise(&app, &h, fp, &x, ip);
-        match &r {
-            // A recognised node has proved who it is; earlier failures from
-            // its address must not lock it out later.
-            Ok(_) => lock(&app.gate).good(ip),
-            Err(e) => {
-                lock(&app.gate).fail(ip);
-                eprintln!("Node refused from {ip}: {e}");
-            }
+        // Not counted as a failed attempt: nobody guesses a key of 256 bits, but a node that was
+        // removed keeps calling, and would lock its server out of joining again.
+        if let Err(e) = &r {
+            eprintln!("Node refused from {ip}: {e}");
         }
         let (ok, error, name) = match &r {
             Ok((_, n, _)) => (true, String::new(), n.clone()),
