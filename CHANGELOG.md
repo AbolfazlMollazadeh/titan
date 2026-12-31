@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* *Find the best tunnel*, as in 0.1.8, with the full release notes; also a new
+  experimental Direct protocol. No other functional change from 0.1.8.
+
 ## 0.1.8 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **New protocol Spoof** (Direct, `ip.spoof`), after ParsaKSH/spoof-tunnel: the sealed
