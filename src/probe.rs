@@ -94,7 +94,9 @@ pub fn answer(p: &Probe, reserved: &[(bool, u16, String)]) -> Result<Value, Stri
         Ok(e) => json!(e),
         Err(e) => json!({ "error": e }),
     });
-    Ok(json!({ "ports": ports, "alternatives": offered, "services": services, "nets": nets, "route": route }))
+    Ok(
+        json!({ "ports": ports, "alternatives": offered, "services": services, "nets": nets, "route": route, "cpu_ticks": system::cpu_ticks() }),
+    )
 }
 
 fn module(t: Transport) -> Option<(&'static str, &'static str, u8)> {
@@ -197,7 +199,7 @@ pub fn capabilities() -> Value {
     ]);
     let nics = discover::nics();
     json!({ "transports": list, "methods": methods, "engines": engines, "nics": nics, "forwarding": forwarding,
-        "addresses": addresses, "kernel": release, "cpus": system::cpus() })
+        "addresses": addresses, "kernel": release, "cpus": system::cpus(), "hardware": system::hardware() })
 }
 
 #[cfg(test)]

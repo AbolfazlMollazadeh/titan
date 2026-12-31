@@ -42,6 +42,23 @@ const PAGES = ["dashboard", "tunnels", "ports", "balancers", "nodes", "tests", "
   const ph = (p, n) => p.dlg.locator(`[name=${n}]`).getAttribute("placeholder");
   const row = (p, side, name) => p.locator(`[data-key=${side}] .nr`, { hasText: name });
 
+  // Takes about eight minutes: every protocol is really tried.
+  if (part === "find") {
+    const p = await make(1440, 900), { step, dlg, gone, shot } = p, state = () => api(p, "state"); await enter(p);
+    await step("both servers are looked at before anything starts", async () => { await p.locator(".quick .btn", { hasText: "Find the best tunnel" }).click(); await dlg.locator(".fact").first().waitFor(); await shot("find-1-ask"); const t = await dlg.innerText(); return await dlg.locator(".fact").count() === 2 && /CPU.*memory/.test(t) && /Tries 1[12] protocols .* min\./s.test(t) && !/object HTML/.test(t) || t; });
+    await step("without encryption only when asked", async () => { const f = dlg.locator("[data-key=plan]"), many = async () => Number(/Tries (\d+)/.exec(await f.innerText().catch(() => ""))?.[1]), a = await many(); await dlg.locator("[name=open]").click(); if (!await until(async () => await many() > a)) return [a, await many()]; await dlg.locator("[name=open]").click(); return await until(async () => await many() === a) !== false; });
+    await step("the purpose changes the settings", async () => { await dlg.locator("label", { hasText: "Games and calls" }).click(); await dlg.getByText("short queues").waitFor(); await dlg.locator("label", { hasText: "Downloads" }).click(); await dlg.getByText(/links for one|little to spare/).first().waitFor(); });
+    await step("starts", async () => { await next(p); await gone(); await p.getByText("Finding the best tunnel for downloads").waitFor(); await p.waitForTimeout(12000); await shot("find-2-running", true); const j = (await state()).job; return j.plan.steps === j.transports.length + 6 && j.find.goal === "download" || j; });
+    await step("recommends one, with reasons", async () => { if (!await until(async () => !(await state()).job, 900000)) return "no end"; await p.locator(".advice").waitFor(); await shot("find-3-advice", true); const t = (await api(p, "tests"))[0].result, a = t.advice, k = t.transports.filter(x => x.finalist); fs.writeFileSync(`${out}/find.json`, JSON.stringify(t, null, 1)); return k.length === 3 && k.some(x => x.id === a.best.id) && k.filter(x => x.status === "ok").every(x => x.summary.valid_rounds === 3 && x.summary.mbit_per_cpu_second > 0) && a.others.length === 2 && a.fallback.length === 2 && !a.fallback.includes(a.best.id) && !t.transports.some(x => ["gre", "ipip", "icmp"].includes(x.transport)) || a; });
+    await step("nothing of the tests is left", async () => !(await state()).tunnels.length);
+    await step("installed as tested, with its fallback", async () => {
+      const a = (await api(p, "tests"))[0].result.advice; await p.locator(".adv1 .btn").click(); await dlg.locator(".fallbox").waitFor(); await dlg.locator("[name=ports]").fill("8080=443/tcp"); await dlg.locator(".okt").waitFor(); await shot("find-4-ports"); await next(p); await dlg.locator(".sum").waitFor(); await shot("find-5-review");
+      await next(p); await dlg.locator("h2", { hasText: /^Connected$/ }).waitFor({ timeout: 40000 }); await dlg.getByText("Fallback is ready").waitFor({ timeout: 60000 }); await shot("find-6-connected"); await next(p); await gone(); const s = await state(), t = s.tunnels.find(t => t.method === a.best.id); return !!t && s.tunnels.length === 3 && (!a.best.install.mode || t.mode === a.best.install.mode) || s.tunnels.map(t => [t.method, t.mode]); });
+    await step("the way there from the wizard", async () => { await nav(p, "tunnels"); await p.locator(".ph .btn.p").click(); await dlg.locator(".unsure .btn").click(); await dlg.locator(".fact").first().waitFor(); await p.keyboard.press("Escape"); await gone(); });
+    const m = await make(390, 844); await enter(m);
+    await m.step("on a phone", async () => { await m.locator(".quick .btn", { hasText: "Find the best tunnel" }).tap(); await m.dlg.locator(".fact").first().waitFor(); await m.shot("find-phone-ask"); await m.keyboard.press("Escape"); await m.gone(); await nav(m, "tests"); await m.locator(".advice").waitFor(); await m.shot("find-phone-advice", true); return m.evaluate(() => document.documentElement.scrollWidth <= innerWidth); });
+  }
+
   if (part === "work") {
     const p = await make(1440, 900), { step, dlg, gone, shot } = p, main = p.locator("main"), text = () => main.innerText(), state = () => api(p, "state");
     const add = () => p.locator(".ph .btn.p").click(), head = t => p.locator(".dh .btn", { hasText: t });

@@ -82,7 +82,7 @@ function newTunnel(from = {}) {
   if (!fits(server(v.iran) || {}) && servers("iran").some(fits)) v.iran = String(servers("iran").find(fits).id);
   dialog("wide", (d, shut) => {
     d.dataset.stay = 1;
-    let i = methodOf(v.method) ? 3 : 0, can = null, plan = null, timer, ask = 0, shown = false, caps = {}, state = ["", "Draft"], operation = token();
+    let i = v.ready ? 5 - (v.family === "vip") : methodOf(v.method) ? 3 : 0, can = null, plan = null, timer, ask = 0, shown = false, caps = {}, state = ["", "Draft"], operation = token();
     const A = () => server(v.iran), B = () => server(v.node), m = () => methodOf(v.method), ip = () => isIp(m()), vip = () => v.family === "vip", roles = () => vip() || ["udp", "rawtcp", "esp", "icmp"].includes(m()?.transport), kind = () => m()?.transport;
     const sideOf = half => (half === "I") === (v.server === "iran") ? "server" : "client";
     const fitsHalf = (f, half) => { const o = f[3]; return (!o.of || o.of.includes(kind())) && (!o.side || o.side === sideOf(half)) && (!o.iran || half === "I") && (!o.engine || v.engine === o.engine); };
@@ -156,7 +156,7 @@ function newTunnel(from = {}) {
     const familyCard = ([k, [t, p]]) => { const list = M.filter(m => m.family === k); return h("button", { type: "button", class: "mc fam", role: "radio", "aria-checked": String(v.family === k), "data-f": k, "data-key": "f" + k, onclick: () => { if (v.family !== k) { Object.assign(v, { family: k, method: "", mode: "", port: "", engine: "titan", server: k === "vip" ? "iran" : "foreign", I: {}, F: {}, P: {} }); plan = null; say("", "Draft"); } repaint(); } }, h("span", { class: "bd" }, h("b", {}, t), h("small", {}, p), h("small", { class: "mono" }, list.map(m => m.name).join(" · "))), h("span", { class: "ck" }, icon("check", 13))); };
     const canUse = m => can?.find(c => c.id === m?.id);
     const all = {
-      cat: ["Category", "Choose how the two servers are connected.", () => h("div", { class: "mcs fams", role: "radiogroup", "aria-label": "Category" }, Object.entries(FAMILY).map(familyCard))],
+      cat: ["Category", "Choose how the two servers are connected.", () => [h("div", { class: "mcs fams", role: "radiogroup", "aria-label": "Category" }, Object.entries(FAMILY).map(familyCard)), h("div", { class: "alt1 unsure" }, h("span", { class: "bd" }, h("b", {}, "Not sure?"), h("small", { class: "t2" }, "Let the two servers find out what suits them.")), btn("Find the best tunnel", () => { shut(); findTunnel(); }, "s"))]],
       proto: ["Protocol", () => FAMILY[v.family][1], () => [methodGrid("radio", m => { const x = canUse(m); return { on: v.method === m.id, off: x?.status === "unavailable", why: x?.reason }; }, m => { if (v.method !== m.id) { v.method = m.id; v.mode = ""; v.port = ""; v.engine = "titan"; plan = null; } repaint(); }, v.family), can && h("p", { class: "t2 sm", style: { "margin-top": "14px" } }, `Checked for ${A()?.name} and ${B()?.name}.`)]],
       servers: ["Servers", "Users connect to the Iran server. Their traffic comes out of the foreign one.", () => h("div", { class: "two" }, machine("iran", "iran", "Iran", "Add an Iran server"), machine("node", "foreign", "Foreign", "Add a foreign server"))],
       vip: ["Made for what?", "The servers fill in the rest.", vipForm],
@@ -206,7 +206,7 @@ function newTunnel(from = {}) {
       const scroller = d.querySelector(".db"); if (scroller) scroller.scrollTop = 0;
       bars.setAttribute("aria-valuenow", i + 1); requestAnimationFrame(() => [...bars.children].forEach((x, k) => x.classList.toggle("on", k <= i)));
       // With one server of each kind the answer is there before anybody asks.
-      if (key === "proto" && !can) learn().then(() => at_() === "proto" && repaint(), () => { });
+      if (["proto", "ports"].includes(key) && !can) learn().then(() => at_() === key && repaint(), () => { });
       if (asks()) { check(); if (!shown || !caps[v.iran] || !caps[v.node]) { shown = true; const at = i; ready().then(() => { if (i === at && ip()) { const f = document.activeElement?.name; repaint(); if (f) d.querySelector(`[name="${f}"]`)?.focus(); check(); } }); } }
     };
     show();
@@ -214,6 +214,49 @@ function newTunnel(from = {}) {
 }
 /// Kernel forwarding is a setting of the whole server: only on request, and with what it means.
 const forwardingOn = (id, then) => btn("Switch on IP forwarding…", () => confirmDo({ title: `Switch on IP forwarding on ${server(id)?.name}?`, text: "The kernel of this server then passes packets between its network interfaces. This is a setting of the whole server and affects other programs too. Check its firewall rules for forwarded traffic. It can be taken back under Services, System.", yes: "Switch on", done: "IP forwarding is on", work: () => api(`servers/${id}/system`, { do: "forwarding", on: true }).then(r => { then?.(); return r; }) }), "s");
+
+/// Which tunnel suits two servers: they are looked at, everything is tried, one is recommended.
+const GOAL = { everyday: ["Everyday", "Browsing, video, messengers. Right for most."], download: ["Downloads", "As much speed as the line and the servers give."], gaming: ["Games and calls", "Short and steady delay, also while others download."], light: ["Small server", "As little CPU as possible for the speed."] };
+const goalWord = g => GOAL[g]?.[0] || "Everyday";
+/// One server as far as it matters for a tunnel.
+const factRow = f => h("div", { class: "fact", "data-key": "fact" + f.name }, h("b", {}, f.name), h("span", { class: "t2" }, [plural(n(f.cpus), "CPU"), f.memory_total && `${size(f.memory_total)} memory, ${size(f.memory_free)} free`, f.load != null && `load ${fix(f.load, 1)}`, f.aes != null && (f.aes ? "AES in hardware" : "no AES in hardware"), f.congestion && f.congestion.toUpperCase(), f.nat && "behind NAT", f.kernel && `Linux ${f.kernel.split("-")[0]}`].filter(Boolean).join(" · ")));
+function findTunnel(from = {}) {
+  if (!servers("foreign").length) return addNode("foreign");
+  const first = r => String((servers(r).find(fits) || servers(r)[0])?.id ?? "0"), v = { iran: first("iran"), node: first("foreign"), goal: "everyday", open: false, ...from };
+  dialog("", (d, shut) => {
+    let look = null, asked = 0;
+    const ask = () => ({ iran: Number(v.iran), node: Number(v.node), goal: v.goal, open: v.open });
+    const load = async () => { const my = ++asked; look = null; paint(); let r; try { r = await api("compare", { ...ask(), dry: true }); } catch (e) { r = { error: e.message }; } if (my !== asked || !d.isConnected) return; look = r; paint(); };
+    const set = (k, x) => { v[k] = x; load(); }, able = () => look?.transports?.filter(t => t.status === "waiting").length || 0;
+    const go1 = btn("Start", async () => { const r = await run(d, go1, () => api("compare", ask())); if (!r) return; C.run = r[0].queued ? null : r[0].id; C.sort = "score"; go("tests"); finish(d, shut, r[0].queued ? "Added to the queue" : "Looking for the best tunnel"); get("tests", "tests"); }, "p");
+    const box = h("div", { class: "stack", style: { gap: "10px" } }), list = role => servers(role).map(x => [String(x.id), fits(x) ? x.name : `${x.name} (${x.online ? "needs the update" : "offline"})`]);
+    const paint = () => {
+      go1.disabled = !able(); const p = look?.plan; go1.textContent = able() ? `Start, about ${span(p.seconds)}` : "Start"; const gb = p && p.load_seconds * 12.5e6;
+      children(box, (!look ? [h("div", { class: "skel", "data-key": "wait", style: { height: "150px" } })] : look.error ? [h("p", { class: "note bad", "data-key": "err" }, look.error)] : [
+        h("div", { class: "facts2", "data-key": "facts" }, look.find.facts.map(factRow)), look.find.hardware.map((x, i) => h("p", { class: "t2 sm", "data-key": "hw" + i }, x)), look.find.tips.map((x, i) => h("p", { class: "note", "data-key": "tip" + i }, x)),
+        able() ? h("p", { class: "note", "data-key": "plan" }, `Tries ${plural(able(), "protocol")} one after another, then the best three again: about ${span(p.seconds)}. It really fills the line: every 100 Mbit/s of speed uses about ${size(gb)} of traffic. Tunnels in use stay, but their users notice the load.`) : h("p", { class: "note bad", "data-key": "plan" }, "None of the protocols can be used between these two servers.")]).flat().filter(Boolean));
+    };
+    d.fill(headOf("Find the best tunnel", "TITAN looks at both servers, tries the protocols on your own line and recommends one."), h("div", { class: "d-body" },
+      h("div", { class: "two" }, field("Iran server", choose("iran", v.iran, list("iran"), { onchange: e => set("iran", e.target.value) })), field("Foreign server", choose("node", v.node, list("foreign"), { onchange: e => set("node", e.target.value) }))),
+      h("h3", { class: "lab2" }, "What is it for?"), h("div", { class: "pick tune", role: "radiogroup", "aria-label": "What is it for?" }, Object.entries(GOAL).map(([k, [t, p]]) => h("label", {}, h("input", { type: "radio", name: "goal", value: k, checked: v.goal === k, onchange: () => set("goal", k) }), h("span", {}, h("b", {}, t), h("small", {}, p))))),
+      box, h("label", { class: "swl" }, h("span", {}, "Also try tunnels without encryption", h("small", { class: "t2" }, "GRE, IPIP and ICMP. Content can be read on the way.")), h("input", { type: "checkbox", role: "switch", class: "switch", name: "open", checked: v.open, onchange: e => set("open", e.target.checked) }))), foot(btn("Cancel", shut), go1));
+    load();
+  });
+}
+/// The recommendation, with its reasons and the button that makes this very tunnel.
+function adviceCard(r) {
+  const a = r?.advice; if (!a) return null;
+  const pair = r.pair, can = [pair.iran.id, pair.foreign.id].every(id => server(id) && fits(server(id)));
+  const make = (x, spare) => newTunnel({ iran: String(pair.iran.id), node: String(pair.foreign.id), method: x.id, mode: x.install.mode || "", P: { ...x.install.settings }, ...(x.install.server && { server: x.install.server }), ...(x.install.engine && { engine: x.install.engine }), fall: { on: spare.length > 0, own: x.id, list: spare, loss: "5" }, ready: true });
+  const spares = id => [...new Set([...a.fallback, a.best.id, ...a.others.map(o => o.id)])].filter(x => x !== id).slice(0, 2);
+  if (!a.best) return h("section", { class: "card advice", "data-key": "advice" }, h("div", { class: "cap" }, `Best tunnel for ${goalWord(a.goal).toLowerCase()}`), h("h2", {}, "Nothing got through"), h("p", { class: "t2" }, a.text), a.tips.map(t => h("p", { class: "note" }, t)));
+  const how = x => { const i = x.install, m = methodOf(x.id); return isVip(m) ? TUNE[i.settings.tuning_profile || "balanced"]?.[0] : (isIp(m) ? PROFILE : MODE)[i.mode]?.[0]; };
+  return h("section", { class: "card advice", "data-key": "advice" }, h("div", { class: "cap" }, `Best tunnel for ${goalWord(a.goal).toLowerCase()}, ${pair.iran.name} to ${pair.foreign.name}`),
+    h("div", { class: "adv1" }, h("div", {}, h("h2", { class: "advn" }, a.best.name), h("p", { class: "t2" }, `${FAMILY[methodOf(a.best.id)?.family]?.[0] || ""}, ${how(a.best)}`)), btn("Install this tunnel", () => make(a.best, a.fallback), "p", { disabled: !can, title: can ? null : "One of the two servers is offline or needs the upgrade" })),
+    h("ul", { class: "why1" }, a.reasons.map(x => h("li", {}, x))),
+    a.others.length > 0 && h("div", { class: "alts1" }, h("h3", { class: "lab2" }, "Also good"), a.others.map(x => h("div", { class: "alt1", "data-key": "alt" + x.id }, h("span", { class: "bd" }, h("b", {}, x.name), h("small", { class: "t2" }, x.numbers)), btn("Install", () => make(x, spares(x.id)), "s", { disabled: !can, "aria-label": `Install ${x.name}` })))),
+    a.tips.map(t => h("p", { class: "note" }, t)));
+}
 
 /// A new tunnel, from the first packet to the connection.
 const PHASE = { preparing: "Both servers build their end.", waiting: "Both ends exist. The servers are looking for each other.", verifying: "Test data passes in both directions now.", reconnecting: "The connection was lost; trying again." };

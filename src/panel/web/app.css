@@ -529,3 +529,8 @@ textarea.inp{resize:vertical;font-family:var(--mono);font-size:14px;line-height:
 /* fallback */
 .tune{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:18px}.tune label{padding:14px 16px}.tune label>span{flex:1;min-width:0}@media(max-width:560px){.tune{grid-template-columns:1fr}}
 .fall{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:4px}.fall .brow{min-height:48px;border-bottom:1px solid var(--line)}.fall .brow:last-child{border-bottom:0}.fall a{min-height:44px;display:flex;align-items:center;gap:6px;min-width:0}.fallbox{padding:4px 0 10px}.swl small{display:block;font-size:13px;line-height:1.45;margin-top:2px;font-weight:400}
+/* Find the best tunnel */
+.facts2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.fact{border-radius:14px;background:rgba(var(--o),.031);padding:12px 14px;min-width:0;font-size:13px;line-height:1.5}.fact b{display:block;font-weight:570;font-size:14px}
+.advice{background:var(--sel);margin-bottom:16px}.adv1{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:6px}.advn{font-size:30px;line-height:1.15;color:var(--ac)}.why1{margin:16px 0 0;padding:0 0 0 18px;display:grid;gap:7px;font-size:14px;line-height:1.5}.why1 li::marker{color:var(--ac)}.advice .note{margin-top:12px}
+.alts1{margin-top:18px}.alt1{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.alt1 .bd{flex:1;min-width:0}.alt1 b{display:block;font-weight:570}.alt1 small{display:block;font-size:12.5px;line-height:1.45}.unsure{border:0;margin-top:14px;padding:14px 16px;border-radius:18px;background:rgba(var(--o),.031)}
+@media(max-width:560px){.facts2{grid-template-columns:minmax(0,1fr)}.adv1 .btn{width:100%}}

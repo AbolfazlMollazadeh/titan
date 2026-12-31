@@ -5,6 +5,7 @@
 //! own, and removes it again. The engines hold such tunnels only in memory and end them
 //! by themselves after a while, so that neither a crash of the panel nor a lost
 //! connection leaves anything behind. Tunnels in use are never touched.
+use super::advise::{self, Goal, Setup};
 use super::api::{Refusal, Reply};
 use super::app::{App, End, lock};
 use super::db::Result;
@@ -62,6 +63,15 @@ pub struct Ask {
     /// More paths, as Iran and foreign server, tested one after another with the same choices.
     #[serde(default)]
     also: Vec<(i64, i64)>,
+    /// Find the best tunnel for this: look at all encrypted ones, then at the best again.
+    #[serde(default)]
+    goal: Option<Goal>,
+    /// With `goal`: also those that do not encrypt.
+    #[serde(default)]
+    open: bool,
+    /// Follows from the goal and the hardware of both servers.
+    #[serde(skip)]
+    setup: Option<Setup>,
     /// Starts a run of its own when its turn comes; these are its paths.
     #[serde(skip)]
     fresh: Option<Value>,
@@ -73,12 +83,23 @@ fn seconds() -> u32 {
 const MOST_PATHS: usize = 24;
 impl Ask {
     fn rounds(&self) -> u32 {
-        if self.full { 3 } else { 1 }
+        match self.goal {
+            Some(_) => advise::ROUNDS,
+            None if self.full => 3,
+            None => 1,
+        }
     }
     fn chose(&self, m: &Method) -> bool {
         self.transports.iter().any(|t| Method::find(t).is_ok_and(|x| x.id == m.id))
     }
-    fn lab(&self, upload_first: bool) -> lab::Plan {
+    fn lab(&self, round: u32) -> lab::Plan {
+        let upload_first = !round.is_multiple_of(2);
+        if self.goal.is_some() {
+            // A first look at all, then a closer one at the best.
+            let first = round == 0;
+            let p = lab_plan(if first { 2 } else { 3 }, if first { 50 } else { 100 }, upload_first);
+            return lab::Plan { single_up: !first, ..p };
+        }
         lab_plan(self.seconds, if self.full { 150 } else { 75 }, upload_first)
     }
 }
@@ -111,13 +132,11 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const SETUP: u32 = 7;
 
 /// One row for each method, with the reason where it cannot be tested.
-async fn rows(app: &Arc<App>, a: &Ask, iran: End, foreign: End) -> Result<Vec<Value>> {
-    let (ci, cf) = tokio::join!(app.at(iran, Op::Capabilities), app.at(foreign, Op::Capabilities));
-    let (ci, cf) = (ci?, cf?);
+fn rows(app: &Arc<App>, a: &Ask, iran: End, foreign: End, ci: &Value, cf: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for m in catalog::all() {
         let mut why: Vec<(End, String)> = Vec::new();
-        for (e, c) in [(iran, &ci), (foreign, &cf)] {
+        for (e, c) in [(iran, ci), (foreign, cf)] {
             match c["methods"].as_array().and_then(|l| l.iter().find(|x| x["id"] == m.id)) {
                 Some(x) if x["ok"] == true && x["identity"] == m.identity() => {}
                 Some(x) if x["ok"] == true => why.push((e, "Upgrade required: another version of this method".into())),
@@ -144,6 +163,9 @@ async fn rows(app: &Arc<App>, a: &Ask, iran: End, foreign: End) -> Result<Vec<Va
         };
         let status = if !why.is_empty() {
             "unavailable"
+        } else if a.goal.is_some() && !a.open && !m.encrypted() {
+            why.push("it does not encrypt".into());
+            "skipped"
         } else if a.transports.is_empty() || a.chose(m) {
             "waiting"
         } else {
@@ -155,7 +177,7 @@ async fn rows(app: &Arc<App>, a: &Ask, iran: End, foreign: End) -> Result<Vec<Va
             (direct.into(), status.into(), why.join("; ").into(), json!([]));
         out.push(v);
     }
-    Ok(out)
+    out
 }
 
 struct Job {
@@ -257,7 +279,7 @@ fn advance<'a>(app: &'a Arc<App>, stop: &'a CancellationToken) -> Pin<Box<dyn Fu
     Box::pin(async move {
         loop {
             let next = lock(&app.queue).pop_front();
-            let Some(a) = next else { return false };
+            let Some(mut a) = next else { return false };
             let (run, paths) = match &a.fresh {
                 Some(p) => (Value::Null, p.clone()),
                 None => {
@@ -271,7 +293,7 @@ fn advance<'a>(app: &'a Arc<App>, stop: &'a CancellationToken) -> Pin<Box<dyn Fu
                 pair["iran"]["name"].as_str().unwrap_or("?"),
                 pair["foreign"]["name"].as_str().unwrap_or("?")
             );
-            let ready = prepare(app, &a).await;
+            let ready = prepare(app, &mut a).await;
             if stop.is_cancelled() && a.fresh.is_none() {
                 continue;
             }
@@ -317,14 +339,41 @@ fn pair(app: &App, iran: i64, foreign: i64) -> Value {
 }
 
 /// Both ends, and what a comparison between them would do.
-async fn prepare(app: &Arc<App>, a: &Ask) -> std::result::Result<(End, End, Value), Refusal> {
+async fn prepare(app: &Arc<App>, a: &mut Ask) -> std::result::Result<(End, End, Value), Refusal> {
     let (iran, foreign) = ends(app, a.iran, a.node)?;
-    let rows = rows(app, a, iran, foreign).await?;
+    let (ci, cf) = tokio::join!(app.at(iran, Op::Capabilities), app.at(foreign, Op::Capabilities));
+    let (ci, cf) = (ci?, cf?);
+    let mut advice = Value::Null;
+    if let Some(goal) = a.goal {
+        // Its own addresses do not contain the one it is reached at: something translates.
+        let p = plan(app, &Want::between(iran.id(), foreign.id(), "ipip")).await.ok();
+        let fact = |e: End, c: &Value, ip: Option<String>| {
+            let own = c["addresses"].as_array().filter(|l| !l.is_empty());
+            let nat = own.zip(ip).is_some_and(|(l, ip)| !l.iter().any(|x| x[1] == ip.as_str()));
+            let mut f = advise::facts(&end_name(app, e), c, nat);
+            f["hardware_known"] = c["hardware"].is_object().into();
+            f
+        };
+        let x = fact(iran, &ci, p.as_ref().map(|p| p.iran_ip.to_string()));
+        let y = fact(foreign, &cf, p.as_ref().map(|p| p.foreign_ip.to_string()));
+        let s = advise::setup(goal, &x, &y);
+        (a.mode, a.profile, a.setup, a.engine) = (s.power, s.profile, Some(s), Forwarder::Titan);
+        advice = json!({ "goal": goal, "open": a.open, "facts": [x, y], "hardware": advise::hardware(goal, &s, &x, &y), "tips": advise::tips(&[&x, &y]) });
+    }
+    let a = &*a;
+    let rows = rows(app, a, iran, foreign, &ci, &cf);
     let able = rows.iter().filter(|r| r["status"] == "waiting").count() as u64;
-    let each = a.lab(false);
-    let steps = able * u64::from(a.rounds());
+    let each = a.lab(0);
+    // Tests, seconds, and seconds of them at full speed.
+    let (steps, time, load) = (0..a.rounds()).fold((0, 0, 0), |(n, t, l), r| {
+        let k = if a.goal.is_some() && r > 0 { able.min(advise::FINALISTS as u64) } else { able };
+        let p = a.lab(r);
+        let one = p.single_seconds() + p.warm_up;
+        let busy = 2 * (p.warm_up + p.seconds) + if p.single_up { 2 * one } else { one };
+        (n + k, t + k * u64::from(SETUP + p.duration()), l + k * u64::from(busy))
+    });
     let planned = json!({
-        "steps": steps, "seconds": steps * u64::from(SETUP + each.duration()),
+        "steps": steps, "seconds": time, "load_seconds": load,
         "rounds": a.rounds(), "warm_up": each.warm_up, "window": each.seconds, "streams": each.streams,
         "full": a.full, "port": a.port, "mode": a.mode, "profile": a.profile, "engine": a.engine, "single": each.single_seconds(),
     });
@@ -336,14 +385,15 @@ async fn prepare(app: &Arc<App>, a: &Ask) -> std::result::Result<(End, End, Valu
         (rows, vec![])
     } else {
         // "All" means all that work here; only what somebody chose by name is missed.
-        let mine = |r: &&Value| catalog::all().any(|m| r["id"] == m.id && a.chose(m));
-        let not = rows.iter().filter(mine).filter(|r| r["status"] == "unavailable");
+        let mine = |r: &&Value| a.goal.is_some() || catalog::all().any(|m| r["id"] == m.id && a.chose(m));
+        let gone = |r: &&Value| r["status"] == "unavailable" || (a.goal.is_some() && r["status"] == "skipped");
+        let not = rows.iter().filter(mine).filter(gone);
         let not = not
             .map(|r| json!({ "transport": r["transport"], "id": r["id"], "name": r["name"], "reason": r["reason"] }))
             .collect();
         (rows.into_iter().filter(|r| r["status"] == "waiting").collect(), not)
     };
-    let first = json!({ "pair": pair(app, a.iran, a.node), "plan": planned, "transports": rows, "unavailable": unavailable, "done": 0, "used_bytes": 0 });
+    let first = json!({ "pair": pair(app, a.iran, a.node), "plan": planned, "transports": rows, "unavailable": unavailable, "done": 0, "used_bytes": 0, "find": advice });
     Ok((iran, foreign, first))
 }
 
@@ -351,6 +401,9 @@ pub async fn compare(app: &Arc<App>, mut a: Ask) -> Answer {
     check_seconds(a.seconds)?;
     for t in &a.transports {
         Method::find(t)?;
+    }
+    if a.goal.is_some() && !(a.transports.is_empty() && a.also.is_empty()) {
+        return Err("the best tunnel is looked for between two servers, among all protocols".into());
     }
     let mut paths = vec![(a.iran, a.node)];
     for p in std::mem::take(&mut a.also) {
@@ -361,7 +414,7 @@ pub async fn compare(app: &Arc<App>, mut a: Ask) -> Answer {
     if paths.len() > MOST_PATHS {
         return Err(format!("choose at most {MOST_PATHS} paths for one run").into());
     }
-    let (iran, foreign, mut first) = prepare(app, &a).await?;
+    let (iran, foreign, mut first) = prepare(app, &mut a).await?;
     if a.dry {
         return Ok(Reply::Json(first));
     }
@@ -404,6 +457,24 @@ async fn run(j: Arc<Job>, a: Ask, iran: End, foreign: End, first: Value) -> Resu
     for round in 0..a.rounds() {
         // Conditions drift; no protocol gets the same place in every round.
         let mut turn: Vec<usize> = (0..rows.len()).collect();
+        if a.goal.is_some() && round > 0 {
+            if round == 1 {
+                let best = advise::order(&rows);
+                for i in best.into_iter().take(advise::FINALISTS) {
+                    (rows[i]["finalist"], rows[i]["status"]) = (true.into(), "measured".into());
+                }
+                let n = rows.iter().filter(|r| r["finalist"] == true).count() as u64;
+                j.show(|v| {
+                    for (i, r) in rows.iter().enumerate().filter(|(_, r)| r["finalist"] == true) {
+                        (v["transports"][i]["finalist"], v["transports"][i]["status"]) =
+                            (true.into(), r["status"].clone());
+                    }
+                    // Fewer may have got through than were to be looked at again.
+                    v["plan"]["steps"] = (rows.len() as u64 + n * u64::from(a.rounds() - 1)).into();
+                });
+            }
+            turn.retain(|i| rows[*i]["finalist"] == true);
+        }
         shuffle(&mut turn);
         order.push(turn.iter().map(|i| rows[*i]["transport"].clone()).collect::<Vec<_>>());
         for i in turn {
@@ -417,7 +488,7 @@ async fn run(j: Arc<Job>, a: Ask, iran: End, foreign: End, first: Value) -> Resu
                 v["transports"][i]["status"] = "running".into();
                 v["transports"][i]["stage"] = "building".into();
             });
-            let lab = a.lab(!round.is_multiple_of(2));
+            let lab = a.lab(round);
             let r = step(&j, i, t, iran, foreign, &lab, &a).await;
             let list = rows[i]["rounds"].as_array_mut().ok_or("internal error")?;
             match r {
@@ -431,7 +502,7 @@ async fn run(j: Arc<Job>, a: Ask, iran: End, foreign: End, first: Value) -> Resu
             done += 1;
             let sum = score::summarize(list);
             let ok = sum["valid_rounds"].as_u64().unwrap_or(0);
-            let left = round + 1 < a.rounds();
+            let left = round + 1 < a.rounds() && (a.goal.is_none() || round > 0);
             if let Some(x) = list.iter().rev().find_map(|r| r["variant"].as_str()).map(String::from) {
                 rows[i]["variant"] = x.into();
             }
@@ -446,13 +517,21 @@ async fn run(j: Arc<Job>, a: Ask, iran: End, foreign: End, first: Value) -> Resu
                 _ => ("ok", String::new()),
             };
             (rows[i]["summary"], rows[i]["status"], rows[i]["reason"]) = (sum, status.into(), reason.into());
+            if let Some(g) = a.goal {
+                advise::score(g, &mut rows);
+            }
             let shown = rows[i].clone();
+            let points: Vec<Value> = rows.iter().map(|r| r["score"].clone()).collect();
             j.show(|v| {
                 v["transports"][i] = shown;
                 v["transports"][i]["rounds"] = Value::Null;
                 // The order the page shows, by what is known so far.
                 if let Some(l) = v["transports"].as_array_mut() {
-                    score::rank(l);
+                    if a.goal.is_some() {
+                        l.iter_mut().zip(points).for_each(|(r, s)| r["score"] = s);
+                    } else {
+                        score::rank(l);
+                    }
                 }
                 (v["done"], v["used_bytes"], v["current"]) = (done.into(), used.into(), Value::Null);
             });
@@ -476,10 +555,19 @@ async fn run(j: Arc<Job>, a: Ask, iran: End, foreign: End, first: Value) -> Resu
         }
     }
     let awards = score::rank(&mut rows);
+    let advice = match (a.goal, &a.setup) {
+        (Some(g), Some(s)) => {
+            advise::score(g, &mut rows);
+            let f = &first["find"]["facts"];
+            // Half a test is no advice.
+            if cancelled { Value::Null } else { advise::verdict(g, s, &rows, &f[0], &f[1]) }
+        }
+        _ => Value::Null,
+    };
     let count = |s: &[&str]| rows.iter().filter(|r| r["status"].as_str().is_some_and(|x| s.contains(&x))).count();
     let unavailable = first["unavailable"].as_array().map_or(0, Vec::len);
     Ok(json!({
-        "run": first["run"].as_i64().unwrap_or(j.id), "paths": first["paths"], "pair": first["pair"], "plan": first["plan"], "finished": now(), "below": below, "transports": rows, "awards": awards, "order": order,
+        "run": first["run"].as_i64().unwrap_or(j.id), "paths": first["paths"], "pair": first["pair"], "plan": first["plan"], "finished": now(), "below": below, "find": first["find"], "advice": advice, "transports": rows, "awards": awards, "order": order,
         "used_bytes": used, "cancelled": cancelled, "unavailable": first["unavailable"],
         "coverage": { "all": rows.len() + unavailable, "available": rows.len(), "measured": count(&["ok"]), "partial": count(&["partial"]),
             "failed": count(&["failed", "cancelled"]), "skipped": 0, "complete": count(&["ok"]) == rows.len() },
@@ -517,11 +605,18 @@ async fn step(j: &Job, row: usize, t: Transport, iran: End, foreign: End, lab: &
     if t.is_direct() {
         if t.is_vip() {
             // The same thing under the names of this family.
-            let p = match a.profile {
-                Profile::Throughput => TuningProfile::Balanced,
-                Profile::Gaming => TuningProfile::Latency,
-                Profile::ThroughputGaming => TuningProfile::Fast,
-            };
+            let p = a.setup.map_or(
+                match a.profile {
+                    Profile::Throughput => TuningProfile::Balanced,
+                    Profile::Gaming => TuningProfile::Latency,
+                    Profile::ThroughputGaming => TuningProfile::Fast,
+                },
+                |s| s.vip,
+            );
+            if a.setup.is_some_and(|s| s.chacha) {
+                w.iran_settings.push(("algorithm".into(), "chacha20-poly1305".into()));
+                w.foreign_settings.push(("algorithm".into(), "chacha20-poly1305".into()));
+            }
             w.iran_settings.push(("tuning_profile".into(), p.name().into()));
             w.foreign_settings.push(("tuning_profile".into(), p.name().into()));
         } else {
@@ -720,7 +815,13 @@ async fn measure(
         let v = app.at(foreign, Op::Status { name: far.into() }).await.ok()?;
         Some((v["counters"]["rx_bytes"].as_u64()?, v["counters"]["tx_bytes"].as_u64()?))
     };
+    // The whole machine, because the kernel carries some tunnels alone.
+    let ticks = |e| async move {
+        let v = app.at(e, Op::Probe { ask: json!({}) }).await.ok()?;
+        Some((v["cpu_ticks"][0].as_u64()?, v["cpu_ticks"][1].as_u64()?))
+    };
     let before = count().await;
+    let cpu = tokio::join!(ticks(iran), ticks(foreign));
     let op = Op::LabMeasure { name: name.into(), port, key, id, plan };
     let watch = async {
         loop {
@@ -739,6 +840,7 @@ async fn measure(
         () = watch => Err("internal error".into()),
         () = j.stop.cancelled() => Err("cancelled".into()),
     };
+    let after = tokio::join!(ticks(iran), ticks(foreign));
     let end = |n: &str| Op::LabStop { name: n.into() };
     let _ = tokio::join!(app.at(iran, end(name)), app.at(foreign, end(far)));
     let mut v = r?;
@@ -751,6 +853,17 @@ async fn measure(
             ));
         }
         (v["proof"]["foreign_received"], v["proof"]["foreign_sent"]) = (rx.into(), tx.into());
+    }
+    let spent = |a: Option<(u64, u64)>, b: Option<(u64, u64)>| {
+        let ((b0, t0), (b1, t1)) = a.zip(b)?;
+        Some((b1.saturating_sub(b0) as f64, t1.saturating_sub(t0) as f64)).filter(|x| x.0 > 0.0 && x.1 > 0.0)
+    };
+    // Both or nothing: the busier one cannot be named otherwise.
+    if let Some((x, y)) = spent(cpu.0, after.0).zip(spent(cpu.1, after.1)) {
+        let percent = |x: (f64, f64)| 100.0 * x.0 / x.1;
+        let mbit = v["payload_bytes"].as_f64().unwrap_or(0.0) * 8.0 / 1e6;
+        v["cpu"] = json!({ "iran_percent": percent(x), "foreign_percent": percent(y), "percent": percent(x).max(percent(y)),
+            "mbit_per_second": mbit / (x.0.max(y.0) / 100.0) });
     }
     v["at"] = now().into();
     Ok(v)

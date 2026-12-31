@@ -115,6 +115,24 @@ pub fn hostname() -> String {
     file("/proc/sys/kernel/hostname").chars().filter(|c| c.is_ascii_graphic()).take(64).collect()
 }
 
+/// What decides how much a tunnel can do here.
+pub fn hardware() -> Value {
+    let s = file("/proc/cpuinfo");
+    let get = |keys: &[&str]| {
+        s.lines().find_map(|l| {
+            l.split_once(':').filter(|(k, _)| keys.contains(&k.trim())).map(|(_, v)| v.trim().to_string())
+        })
+    };
+    let clean = |s: String| s.chars().filter(|c| !c.is_control()).take(60).collect::<String>();
+    let (used, total) = memory();
+    json!({
+        "model": get(&["model name", "Model", "Hardware"]).map(clean),
+        "aes": get(&["flags", "Features"]).map(|f| f.split_whitespace().any(|x| x == "aes")),
+        "memory_total": total, "memory_free": total.saturating_sub(used), "load": load_average().first(),
+        "congestion": file("/proc/sys/net/ipv4/tcp_congestion_control"), "bbr": crate::sys::congestion_controls_loadable("bbr"),
+    })
+}
+
 /// Over 1, 5 and 15 minutes.
 pub fn load_average() -> Vec<f64> {
     file("/proc/loadavg").split_whitespace().take(3).filter_map(|x| x.parse().ok()).collect()

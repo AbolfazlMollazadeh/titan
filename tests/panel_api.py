@@ -112,6 +112,10 @@ elif stage == "three":
     n, d = c.post("bench", {"tunnel": "t1", "seconds": 2}); ok("bandwidth test starts", n == 200, d)
     ok("only one test at a time", c.post("diagnose")[0] == 400)
     t = until(lambda: next((t for t in c.get("tests")[1] if t["state"] != "running"), None), 40); ok("and reports", t and t["state"] == "done" and t["result"]["to_foreign"]["mbps"] > 0, t)
+    n, d = c.post("compare", {"iran": 0, "node": 1, "goal": "gaming", "dry": True}); f = d["find"]
+    ok("best tunnel: hardware of both servers, encrypted protocols only", n == 200 and len(f["facts"]) == 2 and all(x["cpus"] >= 1 and x["memory_total"] > 0 and x["hardware_known"] for x in f["facts"]) and all(x["encrypted"] for x in d["transports"] if x["status"] == "waiting") and d["plan"]["profile"] == "gaming", d)
+    n, d = c.post("compare", {"iran": 0, "node": 1, "goal": "gaming", "dry": True, "transports": ["ip.udp"]}); ok("best tunnel: always among all", n == 400, d)
+    n, d = c.post("compare", {"iran": 0, "node": 1, "goal": "best", "dry": True}); ok("best tunnel: an unknown purpose is refused", n == 400, d)
     n, d = c.post("diagnose", {"node": 1}); t = until(lambda: (lambda t: t if t["state"] == "done" else None)(c.get("tests")[1][0]), 20); ok("load check on the node", n == 200 and t and "findings" in t["result"], t)
     n, d = c.post("observations", {"hours": 25}); ok("observation is bounded", n == 400); n, d = c.post("observations", {"hours": 24, "note": "lab"}); ok("start observation", n == 200 and c.post("observations", {"hours": 1})[0] == 400, d)
     h = c.get("history?scope=tunnel:t1&minutes=5")[1]; i = h["columns"].index("rx_bytes"); ok("history", len(h["points"]) >= 2 and sum(p[i] or 0 for p in h["points"]) > 0, h["points"][:3])

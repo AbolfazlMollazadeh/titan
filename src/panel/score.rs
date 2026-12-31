@@ -70,6 +70,9 @@ pub fn summarize(rounds: &[Value]) -> Value {
         "peak_upload_mbps": best(&|r| r["upload"]["peak_mbps"].as_f64()),
         "single_mbps": median(&all(&|r| r["single"]["mbps"].as_f64())),
         "single_upload_mbps": median(&all(&|r| r["single_upload"]["mbps"].as_f64())),
+        // Of the busier of the two servers, with everything else that ran there.
+        "cpu_percent": median(&all(&|r| r["cpu"]["percent"].as_f64())),
+        "mbit_per_cpu_second": median(&all(&|r| r["cpu"]["mbit_per_second"].as_f64())),
         "samples": sum("samples"), "bytes": sum("bytes"),
     })
 }

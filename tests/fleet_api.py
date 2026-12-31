@@ -177,6 +177,24 @@ if stage == "link":
     cli("i1", "stop", "old"); until(lambda: tun(K)["state"] != "connected"); n, d = c.post(f"tunnels/{K}/link", {"node": F1}); ok("not connected: asks first", n == 409, (n, d))
     n, d = c.post(f"tunnels/{K}/link", {"node": F1, "confirm": True}); ok("and says that it is not verified", n == 200 and not d["verified"], d); cli("i1", "start", "old")
 
+# Two lines like real ones, so that the right answer is known: takes about ten minutes, not part of "all".
+if stage == "find":
+    def line(ns, *netem): return run(ns, "tc", "qdisc", "replace", "dev", "eth0", "root", "netem", *netem, "limit", "2000")
+    r = [line(x, "delay", "35ms", "loss", "0.5%", "rate", "40mbit") for x in ("f1", "i2")]
+    ok("a long line with loss and little speed", all(x.returncode == 0 for x in r), r[0].stderr)
+    run("f1", "nft", "add table inet bad; add chain inet bad in { type filter hook input priority 0; }; add chain inet bad out { type filter hook output priority 0; }; add rule inet bad in iifname eth0 meta l4proto udp drop; add rule inet bad out oifname eth0 meta l4proto udp drop")
+    n, d = c.post("compare", {"iran": I2, "node": F1, "goal": "everyday"}); ok("the search starts", n == 200, d)
+    t = job(1500); v = t["result"]; a = v["advice"]; x = {k["id"]: k for k in v["transports"]}
+    for k in sorted(v["transports"], key=lambda k: -(k["score"] or 0)): m = k.get("summary") or {}; print("     ", k["id"], k["status"], k["score"], "again" if k.get("finalist") else "", *(m.get(q) and round(m[q], 1) for q in ("download_mbps", "single_mbps", "upload_mbps", "rtt_p50_ms", "cpu_percent")))
+    print("     ", json.dumps(a["reasons"]), a["fallback"], [o["id"] for o in a["others"]])
+    ok("what is blocked is never recommended", x["ip.udp"]["status"] == x["vip.udp"]["status"] == "failed" and a["best"] and not {"ip.udp", "vip.udp"} & {a["best"]["id"], *a["fallback"], *(o["id"] for o in a["others"])}, a)
+    ok("and it is named", any("TITAN UDP" in r and "VIP UDP" in r for r in a["reasons"]), a["reasons"])
+    ok("the numbers are those of the line", 60 < x[a["best"]["id"]]["summary"]["rtt_p50_ms"] < 200 and x[a["best"]["id"]]["summary"]["download_mbps"] < 42, x[a["best"]["id"]]["summary"])
+    ok("the winner has the most points of those tried again", x[a["best"]["id"]]["score"] == max(k["score"] or 0 for k in x.values() if k.get("finalist")), a)
+    i = a["best"]["install"]; vip = a["best"]["id"].startswith("vip."); s = [[k, w] for k, w in i["settings"].items()]
+    n, d = c.post("tunnels", {"iran": I2, "node": F1, "transport": i["method"], "name": "best1", **({"mode": i["mode"]} if i["mode"] else {}), **({"server": i["server"]} if i["server"] else {}), **({"iran_settings": s, "foreign_settings": s} if vip else {}), "ports": ["8080=443/tcp"]})
+    ok("it can be made as it was tested", n == 200, d); ok("and connects on this line", until(lambda: (tun(f"best1@{I2}") or {}).get("state") == "connected", 60), tun(f"best1@{I2}"))
+    c.post(f"tunnels/best1@{I2}/delete"); run("f1", "nft", "delete", "table", "inet", "bad"); ok("nothing is left", until(lambda: names("i2") == names("f1") == [], 20))
 if stage == "mixed":
     # One server still runs the version before.
     V = {n["name"]: n["api"] for n in state()["nodes"]}; print("INFO ", V); ok("...one of them runs the older release", any("hekaton.8" not in str(n) for n in state()["nodes"]), V)

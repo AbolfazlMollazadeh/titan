@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The panel in a real browser, against real engines and nodes (fleet.sh).
-# usage: browser.sh OUTDIR PART     parts: work compare widths motion webkit
+# usage: browser.sh OUTDIR PART     parts: work find compare widths motion webkit
 set -u
 H=$(cd "$(dirname "$0")" && pwd); OUT=${1:?output directory}; PART=${2:?part}; mkdir -p "$OUT"; F=$(mktemp -u); mkfifo "$F"; I=$(mktemp -u)
 HOLD=1 LABINFO=$I bash "$H/fleet.sh" <"$F" >"$OUT/lab-$PART.log" 2>&1 & exec 9>"$F"; rm -f "$F"

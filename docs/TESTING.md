@@ -37,9 +37,9 @@ Protocols of older versions can only be created by a build with `--features lega
 | `tests/perf-ip.sh METHOD ENGINE [KEY=VALUE...]` | speed and processor time with one changed setting (measurement, no pass/fail) |
 | `tests/rules.sh TRANSPORT` | port rules: add, edit, off, delete, conflicts, users of other rules stay |
 | `tests/panel.sh` | panel and agent on two emulated servers: sign-in, attacks, nodes, rules, outages, observation, database steps |
-| `tests/fleet.sh [STAGE...]` (`base ip link balance compare paths failures cli mixed`) | one panel, two Iran and two foreign servers: tunnels between nodes, ports, comparison, MTU, failures, command line |
+| `tests/fleet.sh [STAGE...]` (`base ip link balance compare paths failures cli mixed find`; `find` puts a bad line with blocked UDP between two servers, ten minutes) | one panel, two Iran and two foreign servers: tunnels between nodes, ports, comparison, MTU, failures, command line |
 | `tests/forward.sh TRANSPORT` | forwarded ports of a direct tunnel: payload both ways, loopback services, limits, loss of the peer |
-| `tests/browser.sh OUTDIR PART` | the pages with real servers behind them. `work`, `compare`, `widths`, `motion`: Chromium. `webkit`: WebKitGTK |
+| `tests/browser.sh OUTDIR PART` | the pages with real servers behind them. `work`, `find`, `compare`, `widths`, `motion`: Chromium. `webkit`: WebKitGTK |
 | `tests/pair.sh ARCHIVE IRAN_IP NODE_IP` | **changes the machines**: the whole product on two disposable machines |
 | `tests/profile.sh TRANSPORT [OUT]` | speed, CPU, memory, descriptors before, during and after load, killed users, reconnects; about 45 s |
 | `tests/bench-reverse.sh`, `tests/bench-direct.sh` | single-host throughput, for relative comparison |

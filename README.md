@@ -46,6 +46,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 * **فالبک خودکار:** اگر پروتکل اصلی قطع شود یا زیاد پکت گم کند، کاربرهای تازه خودکار از پروتکل بعدی می‌روند؛ مثلاً TCP، بعد HEKATON، بعد WS.
 * **اصلاح خطا:** در TITAN UDP و VIP بخشی از بسته‌های گم‌شده بدون ارسال دوباره بازسازی می‌شود.
 * **بالانسر:** یک پورت روی چند تانل، بر اساس کیفیت، پکت‌لاست یا سرعت.
+* **پیدا کردن بهترین تانل:** خودکار، از روی سخت‌افزار دو سرور و تست واقعی روی خط خودتان، برای کار روزمره، دانلود، بازی و تماس، یا سرور ضعیف.
 * **تست واقعی از داخل پنل:** مقایسهٔ پروتکل‌ها بین دو سرور خودتان، تست سرعت و پیدا کردن گلوگاه.
 * **آپدیت با راه برگشت:** اگر نسخهٔ تازه بالا نیاید، نسخهٔ قبلی خودش برمی‌گردد.
 
@@ -58,7 +59,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 | | IPIP، GRE، ICMP | **ندارد** |
 | **VIP**: یک موتور با شش شکل بسته | UDP، TCP، ICMP، GRE، IPIP، Bare IP | دارد، با الگوریتم انتخابی؛ قابل خاموش‌کردن |
 
-**از کجا شروع کنم؟** با **HEKATON** در دستهٔ Reverse. اگر وصل نشد یا کند بود، در پنل صفحهٔ **Tests** پروتکل‌ها را بین دو سرور خودتان مقایسه کنید.
+**از کجا شروع کنم؟** در پنل **Find the best tunnel** را بزنید و بگویید تانل را برای چه می‌خواهید. TITAN سخت‌افزار هر دو سرور را می‌بیند، پروتکل‌ها را روی خط خودتان واقعاً امتحان می‌کند و بهترین را با دلیل پیشنهاد می‌دهد؛ با یک دکمه نصبش کنید. اگر عجله دارید، با **HEKATON** در دستهٔ Reverse شروع کنید.
 
 ## پیش‌نیاز
 
@@ -92,8 +93,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 <div dir="ltr">
 
 ```bash
-sha256sum -c TITAN-v0.1.7-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.7-linux-amd64.tar.gz
-cd TITAN-v0.1.7-linux-amd64 && sudo ./install.sh iran
+sha256sum -c TITAN-v0.1.8-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.8-linux-amd64.tar.gz
+cd TITAN-v0.1.8-linux-amd64 && sudo ./install.sh iran
 ```
 
 </div>
@@ -134,7 +135,7 @@ titan uninstall                    # asks first / اول می‌پرسد
 
 <div dir="rtl">
 
-با فایل دستی: `titan update TITAN-v0.1.7-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
+با فایل دستی: `titan update TITAN-v0.1.8-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
 
 فایل بکاپ کلیدهای خصوصی دارد؛ آن را به کسی ندهید.
 
@@ -177,6 +178,7 @@ TITAN carries the ports of a server in Iran through a tunnel to a foreign server
 * **Fallback:** if the main protocol is cut off or loses too many packets, new users go over the next one by themselves, for example TCP, then HEKATON, then WS.
 * **Error correction:** TITAN UDP and VIP rebuild part of the lost packets without sending them again.
 * **Balancer:** one port over several tunnels, by quality, loss or speed.
+* **Finds the best tunnel:** by itself, from the hardware of both servers and real tests on your own line, for everyday use, downloads, games and calls, or a small server.
 * **Real tests in the panel:** compare the protocols between your own two servers, test the speed, find the bottleneck.
 * **Updates with a way back:** if a new version does not start, the old one is put back by itself.
 
@@ -190,7 +192,7 @@ TITAN carries the ports of a server in Iran through a tunnel to a foreign server
 | | IPIP, GRE, ICMP | kernel, kernel, TITAN | **No** |
 | **VIP**: one engine, six packet profiles | UDP, TCP, ICMP, GRE, IPIP, Bare IP | TITAN | Yes, cipher of your choice; can be switched off |
 
-**Where to start?** With **HEKATON** in the category Reverse. If it does not connect or is slow, compare the protocols between your two servers on the page **Tests**.
+**Where to start?** Press **Find the best tunnel** in the panel and say what the tunnel is for. TITAN looks at the hardware of both servers, really tries the protocols on your own line and recommends the best one with its reasons; one button installs it. In a hurry, start with **HEKATON** in the category Reverse.
 
 ## Requirements
 
@@ -218,8 +220,8 @@ At the end it shows the address of the panel. **Save the password; it is not sho
 Get the two files for your processor (`amd64` or `arm64`) from the [download page](https://github.com/AbolfazlMollazadeh/titan/releases/latest) elsewhere, copy them next to each other to the server, then:
 
 ```bash
-sha256sum -c TITAN-v0.1.7-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.7-linux-amd64.tar.gz
-cd TITAN-v0.1.7-linux-amd64 && sudo ./install.sh iran
+sha256sum -c TITAN-v0.1.8-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.8-linux-amd64.tar.gz
+cd TITAN-v0.1.8-linux-amd64 && sudo ./install.sh iran
 ```
 
 Nothing is downloaded this way.
@@ -257,7 +259,7 @@ titan update --rollback            # back to the version before
 titan uninstall                    # asks first
 ```
 
-By hand: `titan update TITAN-v0.1.7-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
+By hand: `titan update TITAN-v0.1.8-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
 
 Details: [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md)
 

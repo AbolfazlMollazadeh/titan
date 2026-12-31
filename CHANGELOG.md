@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.8 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **Find the best tunnel.** Say what the tunnel is for (everyday, downloads, games and calls, small server). TITAN looks at the hardware of both servers, really tries the protocols between them, tries the best three again and recommends one, with its reasons and two alternatives.
+  *Install this tunnel* makes it with the very settings that were tested, and the next ones as its fallback. On the pages Overview, Tunnels and Tests and at the start of *New tunnel*.
+* Hardware decides how the tunnels are set up (links, profile, cipher); which protocol is best is decided by the measurement alone. Tunnels without encryption are tried only on request.
+* Tests show how busy the CPU of the busier server was.
+* A foreign server with an older version works; update it too, so that its hardware and CPU use are known.
+
 ## 0.1.7 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **Everything is in the web panel.** The long menu of `titan` is gone. It shows the address of the panel and has only what cannot be done there: new password, restart of the panel, update, removal.

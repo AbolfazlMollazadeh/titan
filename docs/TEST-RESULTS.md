@@ -1,3 +1,18 @@
+# Test results of 0.1.8
+
+New is *Find the best tunnel*; protocols and engine are those of 0.1.6. Run on 0.1.8:
+
+| Test | Passed | Failed |
+|---|---|---|
+| `cargo test` | 177 | 0 |
+| `tests/panel.sh` | 120 | 0 |
+| `tests/fleet.sh find`, VM: 70 ms round trip, 0.5% loss each way, 40 Mbit/s, all UDP dropped | 12 | 0 |
+| `tests/browser.sh find`, `widths`, `work` | 10, 49, 54 | 0 |
+| `tests/upgrade.sh`, VM: 0.1.7 to 0.1.8 and back | 34 | 0 |
+
+On the bad line TITAN UDP, ESP and VIP UDP got no connection and were named; TCP was recommended (37 Mbit/s, 81 ms), Raw TCP and WS were the alternatives, and the tunnel made from the advice connected.
+Without a limit, between two namespaces of one machine, HEKATON was recommended for downloads in one run and TCP in another while the machine was busy: the advice is about the moment of the test. These are tests of the program, not promises of speed. **Not tested on a real line between two countries.**
+
 # Test results of 0.1.7
 
 0.1.7 changes the installer and what `titan` shows; protocols and engine are those of 0.1.6. Run again on 0.1.7:

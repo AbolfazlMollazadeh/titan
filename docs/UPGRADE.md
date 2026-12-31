@@ -1,8 +1,8 @@
-# Upgrade to 0.1.7
+# Upgrade to 0.1.8
 
 Where GitHub can be reached, the command of the installation also updates: it makes a backup in `/root` first. What follows is the way by hand.
 
-From any version since 0.1.0-alpha.1. Tunnels, ports, keys, accounts, history and settings stay. Program and package both say `0.1.7`; the updater
+From any version since 0.1.0-alpha.1. Tunnels, ports, keys, accounts, history and settings stay. Program and package both say `0.1.8`; the updater
 accepts the archive by its contents and checksum, so the new file name (`TITAN-v...` instead of `HEKATON-v...`) needs no preparation.
 
 **What is interrupted:** the engine restarts. TCP, WS, HEKATON, ICMP and other tunnels that run in TITAN reconnect within seconds and open connections
@@ -12,13 +12,13 @@ through them end. GRE, IPIP and other kernel tunnels go on without a gap; their 
 
 Put the archive and its `.sha256` file into the same directory (ARM64: the `arm64` files), then:
 
-    sha256sum -c TITAN-v0.1.7-linux-amd64.tar.gz.sha256
-    titan backup /root/titan-before-0.1.7.tar.gz
-    titan update TITAN-v0.1.7-linux-amd64.tar.gz
+    sha256sum -c TITAN-v0.1.8-linux-amd64.tar.gz.sha256
+    titan backup /root/titan-before-0.1.8.tar.gz
+    titan update TITAN-v0.1.8-linux-amd64.tar.gz
     titan version && titan list && titan node list
 
 If the new version does not start, the old one is put back by itself. For a dry run before that, unpack the archive and run
-`scripts/update.sh TITAN-v0.1.7-linux-amd64.tar.gz --check` from it: it checks files, processor and whether the new version can read your configuration, and changes nothing.
+`scripts/update.sh TITAN-v0.1.8-linux-amd64.tar.gz --check` from it: it checks files, processor and whether the new version can read your configuration, and changes nothing.
 (`titan update ARCHIVE --check` works once 0.1.1 or later is installed.)
 
 ## 2. Every foreign and additional Iran server

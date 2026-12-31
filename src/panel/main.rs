@@ -3,6 +3,7 @@
 #![recursion_limit = "256"]
 
 mod admin;
+mod advise;
 mod api;
 mod app;
 mod auth;

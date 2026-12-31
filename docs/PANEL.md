@@ -94,6 +94,26 @@ tunnel, let somebody download through it and press **Check now**. For two second
 the panel says which part is full: the line between the Iran server and the users, the way between the servers, a processor, the
 users' devices or the service. No address of a user is shown or stored.
 
+## Find the best tunnel
+
+For everybody who does not know which protocol to take. Choose the two servers and what the tunnel is for, and press **Start**.
+
+1. **Both servers are looked at:** CPUs and what is free of them, memory, AES in hardware, kernel, NAT. The weaker server decides the settings: one to eight links for one download, the profile, and ChaCha20 for VIP
+   where a CPU cannot do AES. Protocols a server cannot run are left out, with the reason.
+2. **Everything else is really tried**, one after another: built, connected, loaded, removed. Then the best three again, twice. About seven minutes; protocols that do not get through take longer. The page says before the start how much traffic it uses.
+3. **One is recommended,** with the numbers that decided, two alternatives and what could be better on the servers.
+4. **Install this tunnel** opens the last steps of *New tunnel* with the tested settings. The fallback is filled in; the first one travels in another kind of packet where possible, because a filter usually stops a kind.
+
+| For | What counts |
+|---|---|
+| Everyday | download 25, one connection alone 25, round trip 20, upload 15, round trip under load 15 |
+| Downloads | download 40, one connection alone 40, upload 20 |
+| Games and calls | round trip under load 40, round trip 30, its slowest twentieth 30; every percent of lost probes takes a twentieth away |
+| Small server | data per second of CPU 50, download 20, round trip 20, upload 10 |
+
+Each value counts against the best one of the test. A value that is missing for one protocol counts for none. CPU use is that of the whole server, so other programs disturb it; test when the server is quiet.
+It is a measurement of this moment: lines and filters change, so test again if a tunnel gets worse. If nothing gets through or the test is cancelled, nothing is recommended.
+
 ## Connection Tests
 
 Choose Iran and foreign servers and press **Start tests**. Every Iran server is tested with every foreign one, up to 24 paths, one path
