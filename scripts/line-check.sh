@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# What does the line between two servers let through? For lines on which nodes connect and then fall silent.
+# First on the Iran server, without anything behind it; it shows the command for the foreign server:
+#   bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/scripts/line-check.sh)
+# Opens one port for ten minutes, sends about 10 MB, changes nothing. Addresses are left out of the result.
+set -u
+[[ $EUID -eq 0 ]] || { echo 'run as root (sudo -i first)'; exit 1; }
+command -v python3 >/dev/null || { echo 'python3 is missing on this server'; exit 1; }
+D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+cat >"$D/line.py" <<'P'
+import fcntl, hmac, os, secrets, socket, ssl, struct, sys, threading, time
+D, mode = sys.argv[1:3]
+STALL, BULK = 8, 1 << 20
+def unsent(s):  # bytes the other end has not confirmed
+    return struct.unpack("i", fcntl.ioctl(s.fileno(), 0x5411, b"\0" * 4))[0]
+def push(s, total, each=16384, gap=0):
+    """Send; returns bytes confirmed and seconds until it was all through or nothing moved any more."""
+    s.settimeout(.5); t0 = last = time.time(); sent = best = 0; piece = os.urandom(each)
+    while True:
+        if sent < total:
+            try: sent += s.send(piece[: total - sent])
+            except (TimeoutError, ssl.SSLWantWriteError): pass
+            except OSError as e: return best, time.time() - t0, "cut: " + type(e).__name__
+        if gap: time.sleep(gap)
+        try: done = max(0, sent - unsent(s))
+        except OSError: done = best
+        if done > best: best, last = done, time.time()
+        if sent >= total and done >= total: return best, time.time() - t0, "complete"
+        if time.time() - last > STALL: return best, last - t0, "FROZE"
+        if sent >= total: time.sleep(.05)
+def pull(s, total):
+    s.settimeout(STALL); t0 = last = time.time(); n = 0
+    while n < total:
+        try: b = s.recv(65536)
+        except TimeoutError: return n, last - t0, "FROZE"
+        except OSError as e: return n, last - t0, "cut: " + type(e).__name__
+        if not b: return n, last - t0, "ended"
+        n += len(b); last = time.time()
+    return n, last - t0, "complete"
+def line(s):
+    b = b""
+    while not b.endswith(b"\n") and len(b) < 100:
+        x = s.recv(1)
+        if not x: break
+        b += x
+    return b.decode("ascii", "replace").split()
+def work(s, what, serve):
+    way, kind = what.split("-"); out = (way == "up") != serve
+    if kind == "bulk": return push(s, BULK) if out else pull(s, BULK)
+    return push(s, 45 * 1000, 1000, 1) if out else pull(s, 45 * 1000)
+if mode == "serve":
+    host = sys.argv[3]; key = secrets.token_hex(8)
+    try: l = socket.create_server(("::", 0), family=socket.AF_INET6, dualstack_ipv6=True)
+    except (OSError, ValueError): l = socket.create_server(("0.0.0.0", 0))
+    port = l.getsockname()[1]
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("0.0.0.0", port))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(D + "/c", D + "/k")
+    def one(s):
+        try:
+            s.settimeout(15); w = line(s)
+            if len(w) != 3 or not hmac.compare_digest(w[0], key): return
+            if w[1] == "tls": s = ctx.wrap_socket(s, server_side=True)
+            s.sendall(b"go\n"); work(s, w[2], True); time.sleep(1)
+        except (OSError, ValueError): pass
+        finally: s.close()
+    def udp():
+        got = {}
+        while True:
+            b, a = u.recvfrom(2000)
+            if b[:16] != key.encode(): continue
+            if b[16:17] == b"?": 
+                for i in range(200): u.sendto(key.encode() + b"d" + struct.pack("!H", got.get(a, 0)) + b"x" * 1100, a); time.sleep(.002)
+            else: got[a] = got.get(a, 0) + 1
+    threading.Thread(target=udp, daemon=True).start()
+    print("Now run this on the FOREIGN server, within ten minutes, and send what it prints:\n")
+    print(f"bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/scripts/line-check.sh) {host} {port} {key}\n", flush=True)
+    print(f"Port {port} is open meanwhile, TCP and UDP. Ctrl-C ends it.", flush=True)
+    l.settimeout(5); end = time.time() + 600; slots = threading.Semaphore(16)
+    def held(s):
+        with slots: one(s)
+    while time.time() < end:
+        try: s, _ = l.accept()
+        except TimeoutError: continue
+        threading.Thread(target=held, args=(s,), daemon=True).start()
+else:
+    host, port, key = sys.argv[3], int(sys.argv[4]), sys.argv[5]; lock = threading.Lock()
+    def one(label, tls, what, sni=None):
+        try:
+            t = time.time(); s = socket.create_connection((host, port), 10); rtt = (time.time() - t) * 1000
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1); s.sendall(f"{key} {'tls' if tls else 'tcp'} {what}\n".encode())
+            if tls:
+                c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); c.check_hostname = False; c.verify_mode = ssl.CERT_NONE; s = c.wrap_socket(s, server_hostname=sni)
+            assert line(s) == ["go"], "no answer"
+            n, t, end = work(s, what, False); r = f"{n / 1000:7.0f} kB in {t:5.1f} s  {end}   (connect {rtt:.0f} ms)"
+            s.close()
+        except Exception as e: r = f"no connection: {type(e).__name__} {e}"[:90]
+        with lock: print(f"  {label:<34}{r}", flush=True)
+    print("== slowly, 45 seconds"); T = [threading.Thread(target=one, args=a) for a in (("plain, foreign to Iran", False, "up-slow"), ("plain, Iran to foreign", False, "down-slow"), ("TLS, foreign to Iran", True, "up-slow"), ("TLS, Iran to foreign", True, "down-slow"))]
+    [t.start() for t in T]; [t.join() for t in T]
+    print("== 1 MB at once")
+    for w, word in (("up-bulk", "foreign to Iran"), ("down-bulk", "Iran to foreign")):
+        one("plain, " + word, False, w); one("TLS, " + word, True, w); one("TLS again, " + word, True, w); one("TLS with a name, " + word, True, w, "titan")
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    for i in range(200): u.sendto(key.encode() + b"u" + b"x" * 1100, (host, port)); time.sleep(.002)
+    time.sleep(1); u.settimeout(3); n = up = 0
+    u.sendto(key.encode() + b"?", (host, port))
+    try:
+        while n < 200: b = u.recv(2000); n += 1; up = struct.unpack("!H", b[17:19])[0]
+    except TimeoutError: pass
+    print(f"== UDP: {up if n else '?'} of 200 packets to Iran, {n} of 200 back")
+P
+if [[ $# -eq 0 ]]; then
+  H=$(sed -n 's/^address *= *"\(.*\)"/\1/p' /etc/titan/tunnels/panel.toml /etc/titan/panel.toml 2>/dev/null | head -n1); [[ -n $H ]] || H=$(hostname -I | awk '{print $1}')
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$D/k" -out "$D/c" -days 2 -subj /CN=line >/dev/null 2>&1 || { echo 'openssl is missing on this server'; exit 1; }
+  python3 -I "$D/line.py" "$D" serve "$H"
+else
+  [[ $# -eq 3 && $1 =~ ^[0-9A-Za-z.:-]+$ && $2 =~ ^[0-9]+$ && $3 =~ ^[0-9a-f]{16}$ ]] || { echo 'copy the whole command that the Iran server shows'; exit 1; }
+  {
+    echo "== $(titan version 2>/dev/null) | $(. /etc/os-release; echo "$PRETTY_NAME") | $(uname -r) | mtu_probing $(cat /proc/sys/net/ipv4/tcp_mtu_probing) | $(systemctl is-active titan titan-agent 2>/dev/null | tr '\n' ' ')restarts $(systemctl show -p NRestarts --value titan-agent 2>/dev/null)"
+    echo '== the node says'; journalctl -u titan-agent -n 14 --no-pager -o short-iso 2>/dev/null | cut -d' ' -f1,4-
+    python3 -I "$D/line.py" "$D" call "$1" "$2" "$3"
+  } 2>&1 | sed -uE 's/([0-9]{1,3}\.){3}[0-9]{1,3}/IP/g; s/titannode[12]_[A-Za-z0-9_-]+/CODE/g'
+  echo '== end. Send all of this.'
+fi
