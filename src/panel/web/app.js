@@ -89,12 +89,17 @@ function control(c) {
 // ---------------------------------------------------------------- server
 let S = null, me = null, stream = null, came = 0;
 class Failed extends Error { constructor(r, d) { super(d.error || "The panel did not answer."); this.code = r; this.confirm = d.confirm; this.plan = d.plan; } }
-async function api(path, body, idle) {
+async function api(path, body, idle, secs) {
   let r, d = {};
   const head = { ...(body !== undefined && { "content-type": "application/json", "x-titan-csrf": me?.csrf || "" }), ...(idle && { "x-titan-idle": "1" }) };
+  // A question to a server must never spin for ever: callers that ask one say how long.
+  const stop = secs && typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = stop && setTimeout(() => stop.abort(), secs * 1000);
   try {
-    r = await fetch("api/" + path, { method: body !== undefined ? "POST" : "GET", headers: head, body: body !== undefined ? JSON.stringify(body) : undefined, cache: "no-store" });
-  } catch { throw new Failed(0, { error: "The panel cannot be reached. Tunnels keep running without it." }); }
+    r = await fetch("api/" + path, { method: body !== undefined ? "POST" : "GET", headers: head, body: body !== undefined ? JSON.stringify(body) : undefined, cache: "no-store", signal: stop?.signal });
+  } catch (e) {
+    throw new Failed(0, { error: e?.name === "AbortError" ? "The servers did not answer in time. Check that both are online, then try again." : "The panel cannot be reached. Tunnels keep running without it." });
+  } finally { if (timer) clearTimeout(timer); }
   try { d = await r.json(); } catch { }
   if (r.status === 401 && path !== "login") { signedOut(); }
   if (!r.ok) throw new Failed(r.status, d);

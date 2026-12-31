@@ -130,7 +130,7 @@ function newTunnel(from = {}) {
       const my = ++ask, st = d.querySelector("[data-state]"); say("ice", "Validating");
       if (st) { st.textContent = "Asking both servers…"; st.className = "t2 sm"; }
       try {
-        const p = await api("plan", body()); if (my !== ask || !d.isConnected) return; plan = p;
+        const p = await api("plan", body(), false, 30); if (my !== ask || !d.isConnected) return; plan = p;
         const f = k => d.querySelector(`[name="${k}"]`);
         if (f("name") && !v.name) f("name").placeholder = p.name; if (f("port") && !v.port && p.port) f("port").placeholder = String(p.port);
         for (const k of ["address", "peer_address"]) if (f(k)) f(k).placeholder = p[k] || ""; if (f("local")) { f("local").placeholder = p.iran.address; f("remote").placeholder = p.foreign.address; }
@@ -150,7 +150,7 @@ function newTunnel(from = {}) {
       return field(t, h("span", {}, input(name, was || "", { ...plain, type: o.secret ? "password" : "text", autocomplete: o.secret ? "new-password" : "off", placeholder: o.ph, inputmode: o.num ? "numeric" : null, list: lst, oninput: e => { v[H][k] = e.target.value.trim(); later1(); } }), lst && h("datalist", { id: lst }, (opts || []).map(a => h("option", { value: a })))), hint); })); };
     const engines = () => { const list = caps[v.iran]?.engines, far = caps[v.node]?.engines; return h("div", { class: "pick" }, Object.entries(ENGINE).map(([k, [t, p]]) => { const no = [[A(), list], [B(), k === "nftables" && far]].map(([x, l]) => l && l.find(e => e.id === k && !e.ok) && [x, l.find(e => e.id === k)]).find(Boolean); const soft = no && /forwarding is off/i.test(no[1].reason || ""); return h("div", {}, choice("engine", k, t, no ? `${no[0].name}: ${no[1].reason}` : p, null, !!no, "port"), soft && forwardingOn(no[0].id, async () => { await ready(); repaint(); })); })); };
     /// What the two servers have: interfaces, addresses, forwarding engines.
-    const ready = async () => { await Promise.all([v.iran, v.node].map(async id => { try { caps[id] = await api(`servers/${id}/capabilities`); } catch { caps[id] = {}; } })); };
+    const ready = async () => { await Promise.all([v.iran, v.node].map(async id => { try { caps[id] = await api(`servers/${id}/capabilities`, undefined, false, 15); } catch { caps[id] = {}; } })); };
     /// One setting of VIP for both ends.
     const vipField = ([k, t, kind_, def, only, hint]) => { if (only && !only.includes(kind())) return null; const name = `P.${k}`, now = k === "port" ? v.port : v.P[k], put = x => { if (k === "port") v.port = x; else if (x === def) delete v.P[k]; else v.P[k] = x; later1(); };
       if (k === "port") return h("div", {}, field("Tunnel port", input("port", now, { ...plain, inputmode: "numeric", placeholder: "Auto", oninput: e => put(e.target.value.trim()) }), `${kind() === "viptcp" ? "TCP" : "UDP"}. The firewall of both servers must let it through.`), said("port"));
@@ -209,7 +209,7 @@ function newTunnel(from = {}) {
     const line = () => ["cat", "proto", "servers", ...(vip() ? ["vip"] : ["how", "conf"]), "ports", "review"], at_ = () => line()[i], asks = () => ["vip", "conf", "ports"].includes(at_());
     const gap = () => { const k = at_(), x = canUse(m()); return k === "cat" && !v.family ? "Choose a category." : k === "proto" && !v.method ? "Choose a protocol." : k === "servers" ? !fits(A() || {}) ? "Choose an Iran server that is online." : !fits(B() || {}) ? "Choose a foreign server that is online." : x?.status === "unavailable" ? `${tname(v.method)} cannot run between these servers: ${x.reason}` : null : null; };
     /// What the two chosen servers can use together.
-    const learn = async () => { if (can || !fits(A() || {}) || !fits(B() || {})) return; const key = v.iran + "/" + v.node, r = await api("compare", { iran: Number(v.iran), node: Number(v.node), dry: true }); if (key === v.iran + "/" + v.node) can = r.transports; };
+    const learn = async () => { if (can || !fits(A() || {}) || !fits(B() || {})) return; const key = v.iran + "/" + v.node, r = await api("compare", { iran: Number(v.iran), node: Number(v.node), dry: true }, false, 15); if (key === v.iran + "/" + v.node) can = r.transports; };
     const how = () => m() ? tname(v.method) : v.family ? FAMILY[v.family][0] : "", dir = () => !m() ? "" : ip() ? roles() ? v.server === "iran" ? "in" : "out" : "both" : "in";
     const head = () => { const r = d.querySelector(".wp"); if (r) morph(r, route(A(), B(), how(), dir())); };
     const repaint = () => { const s = d.querySelector(".step"); if (s && d.isConnected) { const open = s.querySelector("details.adv")?.open; children(s, [...h("div", {}, all[at_()][2]()).childNodes]); const x = s.querySelector("details.adv"); if (x && open) x.open = true; } head(); };
@@ -218,9 +218,16 @@ function newTunnel(from = {}) {
       const next = btn(last ? "Create tunnel" : "Continue", async () => {
         d.querySelector(".d-body > .error, .step > .error")?.remove();
         const bad = e => { d.querySelector(".error")?.remove(); d.querySelector(".step").append(h("p", { class: "error", role: "alert", style: { "margin-top": "10px" } }, e)); };
-        if (key === "servers" && !can) { next.classList.add("busy"); try { await learn(); } catch (x) { next.classList.remove("busy"); return bad(x.message); } next.classList.remove("busy"); if (!d.isConnected) return; }
+        if (key === "servers" && !can) {
+          next.classList.add("busy");
+          // Only advice about which protocols fit: if a server does not answer,
+          // go on anyway. The check on the settings step asks both again and
+          // says plainly what is wrong; waiting here helps nobody.
+          try { await learn(); } catch { } finally { next.classList.remove("busy"); }
+          if (!d.isConnected) return;
+        }
         const e = gap() || (key === "ports" && (v.ports ? v.ports.split(",").map(portError).find(Boolean) : v.fall.on && "Fallback needs at least one port.")); if (e) return bad(e);
-        if (asks()) { clearTimeout(timer); next.classList.add("busy"); const p = await check(); next.classList.remove("busy"); if (!d.isConnected) return; if (!p?.ok) { const box = d.querySelector(".says:not([hidden])"); if (!box) bad((p?.problems || []).map(x => `${x.server}: ${x.text}`).join(" ") || "The check did not finish."); return box?.scrollIntoView({ block: "center" }); } }
+        if (asks()) { clearTimeout(timer); next.classList.add("busy"); let p; try { p = await check(); } finally { next.classList.remove("busy"); } if (!d.isConnected) return; if (!p?.ok) { const box = d.querySelector(".says:not([hidden])"); if (!box) bad((p?.problems || []).map(x => `${x.server}: ${x.text}`).join(" ") || "The check did not finish."); return box?.scrollIntoView({ block: "center" }); } }
         if (!last) { i++; return show(); }
         const r = await run(d, next, confirm => api("tunnels", { ...body(), name: plan.name, ...(plan.port && { port: plan.port }), operation, generation: v.name === plan.name && String(v.port) === String(plan.port || "") ? plan.generation : "", confirm }));
         if (r) { if (!v.start) { if (v.fall.on) note(`Not started, so no fallback yet. Add it in the menu of ${r[0].name}.`); go("tunnels", r[0].id); return finish(d, shut, "Created, not started"); } const src = page; go("tunnels", r[0].id); from_ = src === "tests" ? "tests" : ""; draw(); launch(d, shut, r[0].id, r[0].name, A(), B(), how(), v.fall.on && v.fall); }

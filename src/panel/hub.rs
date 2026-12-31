@@ -61,14 +61,13 @@ impl Hub {
         let n = self.next.fetch_add(1, Relaxed);
         let (tx, rx) = oneshot::channel();
         lock(&o.waiting).insert(n, tx);
-        let r = async {
+        // Sending counts too: a full queue to a stuck node must not wait for ever.
+        let r = tokio::time::timeout(Duration::from_secs(limit), async {
             o.tx.send(ToNode::Ask { id: n, op }).await.map_err(|_| "the node is offline".to_string())?;
-            tokio::time::timeout(Duration::from_secs(limit), rx)
-                .await
-                .map_err(|_| "the node did not answer in time".to_string())?
-                .map_err(|_| "the node disconnected".to_string())?
-        }
-        .await;
+            rx.await.map_err(|_| "the node disconnected".to_string())?
+        })
+        .await
+        .map_err(|_| "the node did not answer in time".to_string())?;
         lock(&o.waiting).remove(&n);
         r
     }

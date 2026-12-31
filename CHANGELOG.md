@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.12 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* Creating a tunnel in the panel no longer hangs at the Servers step waiting
+  for a server that does not answer; it moves on and shows the real error at
+  the settings step.
+* *Find the best tunnel*, as in 0.1.11.
+
 ## 0.1.11 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * The experimental Direct protocol can now also be created from the command line

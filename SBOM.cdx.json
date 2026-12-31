@@ -14,9 +14,9 @@
     ],
     "component": {
       "type": "application",
-      "bom-ref": "path+file:///titan#titan@0.1.11",
+      "bom-ref": "path+file:///titan#titan@0.1.12",
       "name": "titan",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "description": "TITAN TUNNEL - Linux tunnel engine by INM LABS",
       "scope": "required",
       "licenses": [
@@ -24,55 +24,55 @@
           "expression": "AGPL-3.0-only"
         }
       ],
-      "purl": "pkg:cargo/titan@0.1.11?download_url=file://.",
+      "purl": "pkg:cargo/titan@0.1.12?download_url=file://.",
       "components": [
         {
           "type": "library",
-          "bom-ref": "path+file:///titan#titan@0.1.11 bin-target-0",
+          "bom-ref": "path+file:///titan#titan@0.1.12 bin-target-0",
           "name": "titan_core",
-          "version": "0.1.11",
+          "version": "0.1.12",
           "licenses": [
             {
               "expression": "AGPL-3.0-only"
             }
           ],
-          "purl": "pkg:cargo/titan@0.1.11?download_url=file://.#src/lib.rs"
+          "purl": "pkg:cargo/titan@0.1.12?download_url=file://.#src/lib.rs"
         },
         {
           "type": "application",
-          "bom-ref": "path+file:///titan#titan@0.1.11 bin-target-1",
+          "bom-ref": "path+file:///titan#titan@0.1.12 bin-target-1",
           "name": "titan",
-          "version": "0.1.11",
+          "version": "0.1.12",
           "licenses": [
             {
               "expression": "AGPL-3.0-only"
             }
           ],
-          "purl": "pkg:cargo/titan@0.1.11?download_url=file://.#src/main.rs"
+          "purl": "pkg:cargo/titan@0.1.12?download_url=file://.#src/main.rs"
         },
         {
           "type": "application",
-          "bom-ref": "path+file:///titan#titan@0.1.11 bin-target-2",
+          "bom-ref": "path+file:///titan#titan@0.1.12 bin-target-2",
           "name": "titan-agent",
-          "version": "0.1.11",
+          "version": "0.1.12",
           "licenses": [
             {
               "expression": "AGPL-3.0-only"
             }
           ],
-          "purl": "pkg:cargo/titan@0.1.11?download_url=file://.#src/agent.rs"
+          "purl": "pkg:cargo/titan@0.1.12?download_url=file://.#src/agent.rs"
         },
         {
           "type": "application",
-          "bom-ref": "path+file:///titan#titan@0.1.11 bin-target-3",
+          "bom-ref": "path+file:///titan#titan@0.1.12 bin-target-3",
           "name": "titan-panel",
-          "version": "0.1.11",
+          "version": "0.1.12",
           "licenses": [
             {
               "expression": "AGPL-3.0-only"
             }
           ],
-          "purl": "pkg:cargo/titan@0.1.11?download_url=file://.#src/panel/main.rs"
+          "purl": "pkg:cargo/titan@0.1.12?download_url=file://.#src/panel/main.rs"
         }
       ]
     },
@@ -6337,7 +6337,7 @@
   ],
   "dependencies": [
     {
-      "ref": "path+file:///titan#titan@0.1.11",
+      "ref": "path+file:///titan#titan@0.1.12",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#argon2@0.5.3",
         "registry+https://github.com/rust-lang/crates.io-index#aws-lc-rs@1.20.0",

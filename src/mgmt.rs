@@ -328,6 +328,8 @@ impl Op {
             Self::LabMeasure { plan, .. } => 30 + u64::from(plan.duration()),
             Self::Path { .. } | Self::Ping { .. } | Self::System { .. } => 60,
             Self::Iperf { seconds, .. } => 30 + u64::from(*seconds),
+            // Only a look at the machine; the new-tunnel page waits on it.
+            Self::Capabilities => 10,
             _ => 40,
         })
     }
@@ -458,6 +460,11 @@ mod tests {
         let stop = Op::Stop { name: "a".into(), once: false }.request(Role::Foreign).unwrap().unwrap();
         assert_eq!(stop, serde_json::json!({ "op": "stop", "name": "a" }));
         assert!(Op::Diagnose.request(Role::Foreign).unwrap().is_none());
+    }
+    #[test]
+    fn capabilities_answer_quickly_or_not_at_all() {
+        // The new-tunnel page waits on this; it must stay well under its patience.
+        assert!(Op::Capabilities.limit() <= std::time::Duration::from_secs(10));
     }
     #[tokio::test]
     async fn sizes_are_limited() {
