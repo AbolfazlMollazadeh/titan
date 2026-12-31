@@ -16,7 +16,7 @@ dot()   { printf '  %s●%s %s\n' "$1" "$Z" "$2"; }
 # choose LABEL... ; the answer is in $c
 choose() {
   local x i=0; echo
-  for x in "$@"; do i=$((i + 1)); printf '  %d. %s\n' $i "$x"; done; printf '  0. Exit\n\n'
+  for x in "$@"; do i=$((i + 1)); printf '  %d. %s\n' $i "$x"; done; printf '  0. %s\n\n' "${ZLABEL:-Exit}"
   while :; do
     ask 'Select' c; [[ $c =~ ^[0-9]$ ]] && ((c <= $#)) && return
     printf '  %sEnter a number between 0 and %d.%s\n' "$R" $# "$Z"
@@ -90,6 +90,31 @@ make_tunnel() {
   echo; echo "  ${D}Then here: titan status ${name:-the tunnel}. Add more ports later: titan port ...${Z}"
 }
 
+# Choose an existing tunnel by name into $pick; 1 if there are none or the user cancels.
+pick_tunnel() {
+  local names=() ZLABEL=Cancel
+  mapfile -t names < <("$T" list 2>/dev/null | sed -nE 's/^[0-9]+\.[[:space:]]+([A-Za-z0-9_-]+).*/\1/p')
+  [[ ${#names[@]} -gt 0 ]] || { echo "  ${D}No tunnels yet. Make one with Create.${Z}"; return 1; }
+  choose "${names[@]}"; [[ ${c:-0} -ge 1 ]] || return 1; pick=${names[c-1]}
+}
+# Make and manage tunnels from the command line, next to the web panel.
+manage_tunnels() {
+  local ZLABEL=Back pick
+  while :; do
+    echo; "$T" list 2>&1 | sed 's/^/  /'
+    choose 'Create a tunnel' 'Status and recent logs' 'Start a tunnel' 'Stop a tunnel' 'Delete a tunnel'
+    case $c in
+      1) make_tunnel;;
+      2) pick_tunnel && { show status "$pick"; echo; show logs "$pick"; };;
+      3) pick_tunnel && show start "$pick";;
+      4) pick_tunnel && show stop "$pick";;
+      5) pick_tunnel && yes "Delete $pick" && show delete "$pick";;
+      0) return;;
+    esac
+    [[ ${c:-0} -ge 1 ]] && pause
+  done
+}
+
 [[ $EUID -eq 0 ]] || { echo '  Root privileges required.'; exit 1; }
 trap 'echo; exit 0' INT
 while :; do
@@ -99,21 +124,22 @@ while :; do
     s=$("$T" panel status 2>&1)
     if grep -q '^State.*running' <<<"$s"; then dot "$E" 'The web panel is running'; else dot "$R" 'The web panel is not running'; fi
     printf '  %s%s%s\n' "$B" "$(sed -n 's/^Address *: //p' <<<"$s")" "$Z"
-    echo "  ${D}Tunnels, ports and servers: all of it is in the panel.${Z}"
-    choose 'Create a tunnel (command line)' 'New password' 'Restart the panel (tunnels go on)' Update Uninstall
-    case $c in 1) make_tunnel;; 2) "$T" panel password;; 3) show panel restart;; 4) update;; 5) remove; continue;; 0) exit 0;; esac
+    echo "  ${D}The panel does tunnels, ports, servers and tests. You can also make and manage tunnels here by hand.${Z}"
+    choose 'Tunnels: create, start, stop, delete' 'New password' 'Restart the panel (tunnels go on)' Update Uninstall
+    case $c in 1) manage_tunnels;; 2) "$T" panel password;; 3) show panel restart;; 4) update;; 5) remove; continue;; 0) exit 0;; esac
   elif [[ -f $CONF/node.toml ]]; then
     dot "$E" 'This server is a node'
-    echo "  ${D}Everything is done in the web panel on your Iran server.${Z}"
-    choose 'Test the connection to the panel' 'Leave the panel (tunnels stay)' Uninstall
-    case $c in 1) show node test;; 2) yes 'Leave the panel?' && show node leave;; 3) remove; continue;; 0) exit 0;; esac
+    echo "  ${D}Managed from the web panel on your Iran server; you can also make and manage tunnels here by hand.${Z}"
+    choose 'Tunnels: create, start, stop, delete' 'Test the connection to the panel' 'Leave the panel (tunnels stay)' Uninstall
+    case $c in 1) manage_tunnels;; 2) show node test;; 3) yes 'Leave the panel?' && show node leave;; 4) remove; continue;; 0) exit 0;; esac
   else
     dot "$D" 'No web panel is set up on this server'
-    choose 'Set up the web panel here (Iran server)' 'Connect this server to a panel (foreign server)' Uninstall
+    choose 'Tunnels: create, start, stop, delete' 'Set up the web panel here (Iran server)' 'Connect this server to a panel (foreign server)' Uninstall
     case $c in
-      1) "$T" panel setup;;
-      2) echo '  In the panel: Nodes, Add node, "TITAN is installed there already".'; ask 'Code' n; [[ -z $n ]] || printf '%s\n' "$n" | "$T" node join - 2>&1 | sed 's/^/  /';;
-      3) remove; continue;; 0) exit 0;;
+      1) manage_tunnels;;
+      2) "$T" panel setup;;
+      3) echo '  In the panel: Nodes, Add node, "TITAN is installed there already".'; ask 'Code' n; [[ -z $n ]] || printf '%s\n' "$n" | "$T" node join - 2>&1 | sed 's/^/  /';;
+      4) remove; continue;; 0) exit 0;;
     esac
   fi
   pause

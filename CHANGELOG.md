@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.14 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **The `titan` menu is now a full tunnel manager, next to the web panel.** On the Iran
+  server, a node and a plain server alike, a *Tunnels* entry lists the tunnels and can
+  create, show (status and recent logs), start, stop and delete them from the command line.
+  Creating still walks through the protocol, ports and addresses and prints the ready command
+  for the foreign server. The panel is unchanged; a tunnel made here is managed here (it shows
+  in `titan list`, not in the panel's own list).
+
 ## 0.1.13 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **The menu of `titan` can now build a tunnel from the command line.** It is for a foreign
