@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **New protocol Spoof** (Direct, `ip.spoof`), after ParsaKSH/spoof-tunnel: the sealed
   packets of TITAN UDP in UDP datagrams whose source address is forged, mutually, to the
@@ -9,9 +9,6 @@
   correction, fallback and port forwarding are those of TITAN UDP. Both servers must be
   able to send spoofed packets. It is made by hand in the panel or with `titan create`;
   *Find the best tunnel* does not try it, because a test cannot invent the addresses.
-
-## 0.1.8 - EXPERIMENTAL, NOT PRODUCTION READY
-
 * **Find the best tunnel.** Say what the tunnel is for (everyday, downloads, games and calls, small server). TITAN looks at the hardware of both servers, really tries the protocols between them, tries the best three again and recommends one, with its reasons and two alternatives.
   *Install this tunnel* makes it with the very settings that were tested, and the next ones as its fallback. On the pages Overview, Tunnels and Tests and at the start of *New tunnel*.
 * Hardware decides how the tunnels are set up (links, profile, cipher); which protocol is best is decided by the measurement alone. Tunnels without encryption are tried only on request.
