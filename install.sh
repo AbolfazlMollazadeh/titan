@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# TITAN TUNNEL installer. Local files only: nothing is downloaded.
+# TITAN TUNNEL installer.
+#
+# From an unpacked release archive it uses the local files only and downloads nothing. Started without one,
+#   bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
+# it gets the latest release from GitHub, checks its SHA-256 and goes on from there; TITAN that is installed already is updated.
+#   TITAN_VERSION=0.1.6           this version instead of the latest one
 #
 #   install.sh                    asks what to do (without a terminal: installs or upgrades)
 #   install.sh iran [OPTIONS]     web panel and engine; OPTIONS go to 'titan panel setup'
@@ -12,7 +17,56 @@
 # Everything can be repeated. If a step fails, the state before it is restored.
 # Other services, firewall rules and kernel settings are never touched.
 set -Eeuo pipefail
-cd -- "$(dirname -- "$0")"
+
+# ---------------------------------------------------------------- without an archive: get one
+online() {
+  local repo=https://github.com/AbolfazlMollazadeh/titan bin=/usr/local/bin/titan arch v n u have='' get n2
+  stop() { echo "Error: $*" >&2; exit 1; }
+  case ${1:-} in -h|--help) echo "usage: install.sh [iran|node|standalone|upgrade|repair|uninstall] [OPTIONS]; see $repo"; exit 0;; esac
+  [[ $EUID -eq 0 ]] || stop 'run as root (sudo -i first)'
+  for n in curl tar gzip sha256sum systemctl; do command -v "$n" >/dev/null || stop "$n is missing on this server"; done
+  case $(uname -m) in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; *) stop "no package for $(uname -m); AMD64 and ARM64 only";; esac
+  get=(curl -fL --proto '=https' --proto-redir '=https' --connect-timeout 15 --retry 3)
+  v=${TITAN_VERSION:-}; v=${v#v}
+  if [[ -z $v ]]; then
+    u=$("${get[@]}" -sS -o /dev/null -w '%{url_effective}' "$repo/releases/latest") || stop "GitHub cannot be reached from here. Copy the archive by hand: $repo#en"
+    v=${u##*/tag/v}
+  fi
+  [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$ ]] || stop 'no released version found'
+  [[ ! -x $bin ]] || have=$("$bin" version 2>/dev/null | awk '{print $2}') || have=''
+  if [[ -n $have && $# -eq 0 ]]; then
+    if [[ $have == "$v" ]]; then echo "TITAN $v is installed already. Menu: titan"; exit 0; fi
+    [[ $(printf '%s\n' "$have" "$v" | sort -V | tail -n1) == "$v" ]] || stop "TITAN $have is installed and newer than $v; nothing changed"
+  fi
+  n=TITAN-v$v-linux-$arch; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+  echo "TITAN $v for $arch"
+  for u in "$n.tar.gz" "$n.tar.gz.sha256"; do
+    if [[ $u == *.sha256 ]]; then "${get[@]}" -sS -o "$W/$u" "$repo/releases/download/v$v/$u"; else "${get[@]}" -# -o "$W/$u" "$repo/releases/download/v$v/$u"; fi \
+      || stop "download of $u failed; nothing changed"
+  done
+  (cd "$W" && [[ $(awk '{print $2}' "$n.tar.gz.sha256") == "$n.tar.gz" ]] && sha256sum --quiet --strict -c "$n.tar.gz.sha256") || stop 'checksum mismatch; nothing changed'
+  if [[ -n $have && $# -eq 0 ]]; then
+    u=/root/titan-$have-before-$v-$(date +%Y%m%d%H%M%S).tar.gz
+    echo "Update from $have to $v. Tunnels are kept; those that TITAN runs itself reconnect once."
+    if [[ -t 1 ]] && : 2>/dev/null </dev/tty; then
+      read -r -p 'Go on? (Y/n) ' n2 </dev/tty || n2=n
+      [[ -z $n2 || ${n2,,} == y || ${n2,,} == yes ]] || { echo 'Nothing changed.'; exit 0; }
+    fi
+    echo "Backup, holds private keys: $u"
+    "$bin" backup "$u" || stop 'the backup failed; nothing changed'
+    "$bin" update "$W/$n.tar.gz" --yes || exit
+    echo 'Way back: titan update --rollback. Other servers: titan node update NAME'
+    exit 0
+  fi
+  tar xzf "$W/$n.tar.gz" -C "$W" --no-same-owner
+  # Started through a pipe, the questions still go to the terminal.
+  if [[ ! -t 0 && -t 1 && " $* " != *" --password-stdin "* && " $* " != *" --code - "* ]] && : 2>/dev/null </dev/tty; then bash "$W/$n/install.sh" "$@" </dev/tty; else bash "$W/$n/install.sh" "$@"; fi
+  exit
+}
+HERE=''; [[ ! -f ${BASH_SOURCE[0]:-} ]] || HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# A git checkout holds no programs either. An archive always has at least one of these files, also when it is damaged.
+if [[ -z $HERE || ! -f $HERE/SHA256SUMS && ! -f $HERE/VERSION && ! -f $HERE/bin/titan ]]; then online "$@"; fi
+cd -- "$HERE"
 BIN=/usr/local/bin/titan PANEL=/usr/local/bin/titan-panel AGENT=/usr/local/bin/titan-agent
 LIB=/usr/local/lib/titan DOC=/usr/local/share/doc/titan SYS=/etc/systemd/system CONF=/etc/titan DATA=/var/lib/titan
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then G=$'\e[38;5;117m' E=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' D=$'\e[90m' Z=$'\e[0m'; else G='' E='' R='' Y='' D='' Z=''; fi
@@ -30,7 +84,7 @@ while (($#)); do case $1 in
   iran|node|standalone|upgrade|repair|uninstall) [[ -z $MODE ]] || die "choose one of $MODE and $1"; MODE=$1;;
   --accel) ACCEL=1;;
   --code) [[ $# -ge 2 ]] || die '--code needs a value'; CODE=$2; shift;;
-  -h|--help) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 0;;
+  -h|--help) sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 0;;
   *) [[ $MODE == iran ]] || die "unknown option $1"; ARGS+=("$1");;
 esac; shift; done
 [[ $EUID -eq 0 ]] || die 'run as root'

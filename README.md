@@ -1,18 +1,28 @@
 <div align="center">
 
+<img src="docs/images/banner.png" alt="TITAN TUNNEL" width="100%">
+
 # TITAN TUNNEL
 
-**Linux tunnel engine with a web panel, made for lines that drop, lose packets or get blocked**
+**A tunnel engine with a web panel for servers in Iran and abroad, built in Rust**
 
-**موتور تانل لینوکس با پنل وب، برای خط‌هایی که قطع می‌شوند، پکت گم می‌کنند یا بسته می‌شوند**
+**موتور تانل با پنل وب برای سرورهای ایران و خارج، نوشته‌شده با Rust**
 
-v0.1.6 · INM LABS · AGPL-3.0-only · Linux AMD64 / ARM64
+<a href="https://github.com/AbolfazlMollazadeh/titan/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/AbolfazlMollazadeh/titan?label=release&labelColor=1b1b1d&color=ff4036"></a>
+<img alt="Rust 1.89+" src="https://img.shields.io/badge/rust-1.89%2B-ff4036?logo=rust&labelColor=1b1b1d">
+<img alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/linux-amd64%20%7C%20arm64-ff4036?logo=linux&logoColor=white&labelColor=1b1b1d">
+<a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-ff4036?labelColor=1b1b1d"></a>
+<br>
+<a href="https://github.com/AbolfazlMollazadeh/titan/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/AbolfazlMollazadeh/titan?style=flat&label=stars&labelColor=1b1b1d&color=ff4036"></a>
+<a href="https://github.com/AbolfazlMollazadeh/titan/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/AbolfazlMollazadeh/titan/total?label=downloads&labelColor=1b1b1d&color=ff4036"></a>
 
-### [فارسی](#fa) · [English](#en) · [Download / دانلود](https://github.com/AbolfazlMollazadeh/titan/releases/latest)
-
-<img src="docs/images/overview.png" alt="TITAN web panel" width="820">
+### [فارسی](#fa) · [English](#en) · [Download / دانلود](https://github.com/AbolfazlMollazadeh/titan/releases/latest) · [Report / گزارش](https://github.com/AbolfazlMollazadeh/titan/issues/new/choose)
 
 </div>
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
+```
 
 > [!WARNING]
 > **Experimental.** Tested in a lab, never on a real line between two countries. Try it next to your present tunnel, not in place of it.
@@ -26,6 +36,8 @@ v0.1.6 · INM LABS · AGPL-3.0-only · Linux AMD64 / ARM64
 <div dir="rtl">
 
 # فارسی
+
+<img src="docs/images/overview.png" alt="TITAN web panel" width="820">
 
 ## چه کار می‌کند؟
 
@@ -56,23 +68,39 @@ v0.1.6 · INM LABS · AGPL-3.0-only · Linux AMD64 / ARM64
 
 ## نصب
 
-**۱. روی سرور ایران**
+**۱. روی سرور ایران** با کاربر root:
 
 </div>
 
 ```bash
-V=0.1.6; A=amd64        # ARM: A=arm64
-curl -fLO "https://github.com/AbolfazlMollazadeh/titan/releases/download/v$V/TITAN-v$V-linux-$A.tar.gz"
-curl -fLO "https://github.com/AbolfazlMollazadeh/titan/releases/download/v$V/TITAN-v$V-linux-$A.tar.gz.sha256"
-sha256sum -c "TITAN-v$V-linux-$A.tar.gz.sha256" && tar xzf "TITAN-v$V-linux-$A.tar.gz"
-cd "TITAN-v$V-linux-$A" && sudo ./install.sh iran
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 ```
 
 <div dir="rtl">
 
-اگر گیت‌هاب روی سرور باز نمی‌شود، دو فایل را با گوشی یا کامپیوتر از [صفحهٔ دانلود](https://github.com/AbolfazlMollazadeh/titan/releases/latest) بگیرید، روی سرور آپلود کنید و از خط `sha256sum` ادامه دهید. خود نصب چیزی از اینترنت دانلود نمی‌کند.
+در منو **1. Iran Server** را انتخاب کنید و به چند سؤال جواب بدهید؛ Enter پیشنهاد خودش را قبول می‌کند. این دستور آخرین نسخه را از گیت‌هاب می‌گیرد، چک‌سام آن را بررسی می‌کند و بعد نصب می‌کند.
 
 آخر نصب، آدرس پنل نشان داده می‌شود. **رمز را همان‌جا ذخیره کنید؛ دوباره نشان داده نمی‌شود.** هشدار مرورگر به‌خاطر گواهی خودامضا است؛ اثر انگشت آن را یک بار با چیزی که نصب نشان داد مقایسه کنید.
+
+<details>
+<summary><b>گیت‌هاب روی سرور باز نمی‌شود؟ نصب دستی</b></summary>
+
+<br>
+
+دو فایل نسخهٔ خودتان (`amd64` یا `arm64`) را از [صفحهٔ دانلود](https://github.com/AbolfazlMollazadeh/titan/releases/latest) با گوشی یا کامپیوتر بگیرید، روی سرور کنار هم آپلود کنید و بزنید:
+
+<div dir="ltr">
+
+```bash
+sha256sum -c TITAN-v0.1.6-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.6-linux-amd64.tar.gz
+cd TITAN-v0.1.6-linux-amd64 && sudo ./install.sh iran
+```
+
+</div>
+
+در این روش هیچ چیزی از اینترنت دانلود نمی‌شود.
+
+</details>
 
 **۲. روی سرور خارج**
 
@@ -93,20 +121,21 @@ cd "TITAN-v$V-linux-$A" && sudo ./install.sh iran
 
 ## آپدیت، برگشت و حذف
 
-فایل نسخهٔ تازه و `.sha256` آن را کنار هم بگذارید. اول سرور ایران، بعد نودها:
+**آپدیت:** همان دستور نصب را دوباره بزنید. اول در `/root` بکاپ می‌گیرد، بعد آپدیت می‌کند و تانل‌ها و تنظیمات می‌مانند. اگر از قبل آخرین نسخه را داشته باشید، کاری نمی‌کند. اول سرور ایران، بعد نودها:
 
 </div>
 
 ```bash
-sudo titan backup /root/titan-backup.tar.gz
-sudo titan update TITAN-v0.1.6-linux-amd64.tar.gz
-sudo titan node update 'NODE NAME'      # prints the command for that node / دستور همان نود را چاپ می‌کند
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 
-sudo titan update --rollback            # back to the version before / برگشت به نسخهٔ قبل
-sudo titan uninstall                    # asks first / اول می‌پرسد
+titan node update 'NODE NAME'      # prints the command for that node / دستور همان نود را چاپ می‌کند
+titan update --rollback            # back to the version before / برگشت به نسخهٔ قبل
+titan uninstall                    # asks first / اول می‌پرسد
 ```
 
 <div dir="rtl">
+
+با فایل دستی: `titan update TITAN-v0.1.6-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
 
 فایل بکاپ کلیدهای خصوصی دارد؛ آن را به کسی ندهید.
 
@@ -171,19 +200,31 @@ TITAN carries the ports of a server in Iran through a tunnel to a foreign server
 
 ## Install
 
-**1. On the Iran server**
+**1. On the Iran server**, as root:
 
 ```bash
-V=0.1.6; A=amd64        # ARM: A=arm64
-curl -fLO "https://github.com/AbolfazlMollazadeh/titan/releases/download/v$V/TITAN-v$V-linux-$A.tar.gz"
-curl -fLO "https://github.com/AbolfazlMollazadeh/titan/releases/download/v$V/TITAN-v$V-linux-$A.tar.gz.sha256"
-sha256sum -c "TITAN-v$V-linux-$A.tar.gz.sha256" && tar xzf "TITAN-v$V-linux-$A.tar.gz"
-cd "TITAN-v$V-linux-$A" && sudo ./install.sh iran
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 ```
 
-If the server cannot reach GitHub, get both files from the [download page](https://github.com/AbolfazlMollazadeh/titan/releases/latest) elsewhere, copy them to the server and go on from the `sha256sum` line. The installer itself downloads nothing.
+Choose **1. Iran Server** in the menu and answer a few questions; Enter accepts the suggestion. The command gets the latest release from GitHub, checks its SHA-256 and installs it.
 
 At the end it shows the address of the panel. **Save the password; it is not shown again.** The browser warns about the self-signed certificate; compare its fingerprint once with the one the installer shows.
+
+<details>
+<summary><b>The server cannot reach GitHub? Install by hand</b></summary>
+
+<br>
+
+Get the two files for your processor (`amd64` or `arm64`) from the [download page](https://github.com/AbolfazlMollazadeh/titan/releases/latest) elsewhere, copy them next to each other to the server, then:
+
+```bash
+sha256sum -c TITAN-v0.1.6-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.6-linux-amd64.tar.gz
+cd TITAN-v0.1.6-linux-amd64 && sudo ./install.sh iran
+```
+
+Nothing is downloaded this way.
+
+</details>
 
 **2. On the foreign server**
 
@@ -216,15 +257,17 @@ The token works once, for 24 hours. Treat it like a password. The foreign server
 
 ## Update, way back, removal
 
-Put the new archive next to its `.sha256` file. The Iran server first, then the nodes. A backup holds private keys: keep it to yourself.
+Run the install command again. It makes a backup in `/root`, then updates; tunnels and settings stay. If you have the latest version it does nothing. The Iran server first, then the nodes:
 
 ```bash
-sudo titan backup /root/titan-backup.tar.gz
-sudo titan update TITAN-v0.1.6-linux-amd64.tar.gz
-sudo titan node update 'NODE NAME'      # prints the command for that node
-sudo titan update --rollback            # back to the version before
-sudo titan uninstall                    # asks first
+bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
+
+titan node update 'NODE NAME'      # prints the command for that node
+titan update --rollback            # back to the version before
+titan uninstall                    # asks first
 ```
+
+By hand: `titan update TITAN-v0.1.6-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
 
 Details: [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md)
 

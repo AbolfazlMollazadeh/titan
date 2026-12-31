@@ -1,5 +1,9 @@
 # Changelog
 
+## Repository, after 0.1.6
+
+* **One line installs and updates**: `install.sh` started from GitHub gets the latest release, checks it, installs it, or makes a backup and updates. The programs of 0.1.6 are the same.
+
 ## 0.1.6 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **Fallback for Reverse, Direct and VIP.** If a tunnel is cut off **or loses more packets than allowed**, new users go over the next protocol by themselves, for example TCP, then HEKATON, then WS.

@@ -1,6 +1,13 @@
 # Installation
 
-Nothing is compiled and nothing is downloaded from the internet. Needs systemd and glibc 2.31 or later on AMD64 or ARM64.
+The short way, as root on a server that reaches GitHub:
+
+    bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
+
+It gets the latest release, checks its SHA-256 against the file next to it on GitHub, and starts the installer below. `iran`, `node` or `standalone` with their options can follow
+the command. Where TITAN is installed already it makes a backup in `/root` and updates. `TITAN_VERSION=0.1.6` before `bash` chooses a version.
+
+What follows is the way with an archive you copied yourself: nothing is compiled and nothing is downloaded from the internet. Needs systemd and glibc 2.31 or later on AMD64 or ARM64.
 
 ## 1. Iran server: web panel and engine
 
