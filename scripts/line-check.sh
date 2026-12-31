@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # What does the line between two servers let through? For lines on which nodes connect and then fall silent.
-# First on the Iran server, without anything behind it; it shows the command for the foreign server:
+# First on one server, without anything behind it; it shows the command for the other one, which makes the calls:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/scripts/line-check.sh)
 # Opens one port for ten minutes, sends about 4 MB, changes nothing. Addresses are left out of the result.
 set -u
 [[ $EUID -eq 0 ]] || { echo 'run as root (sudo -i first)'; exit 1; }
 command -v python3 >/dev/null || { echo 'python3 is missing on this server'; exit 1; }
+HERE=foreign; [[ ! -f /etc/titan/panel.toml && ! -f /etc/titan/tunnels/panel.toml ]] || HERE=iran; export HERE
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 cat >"$D/line.py" <<'P'
 import fcntl, hmac, os, secrets, socket, ssl, struct, sys, threading, time
 D, mode = sys.argv[1:3]
+IRAN = os.environ.get("HERE") == "iran"
+HERE, FAR = ("Iran", "foreign") if IRAN else ("foreign", "Iran")
 STALL, BULK = 5, 1 << 19
 def unsent(s):  # bytes the other end has not confirmed
     return struct.unpack("i", fcntl.ioctl(s.fileno(), 0x5411, b"\0" * 4))[0]
@@ -60,7 +63,7 @@ if mode == "serve":
         try:
             s.settimeout(15); w = line(s)
             if len(w) != 3 or not hmac.compare_digest(w[0], key): return
-            if not seen: seen.append(1); print("\nThe foreign server is here. The result appears THERE, in about one minute.", flush=True)
+            if not seen: seen.append(1); print("\nThe other server is here. The result appears THERE, in about one minute.", flush=True)
             if w[1] == "tls": s = ctx.wrap_socket(s, server_side=True)
             s.sendall(b"go\n"); work(s, w[2], True); time.sleep(1)
         except (OSError, ValueError): pass
@@ -74,7 +77,7 @@ if mode == "serve":
                 for i in range(200): u.sendto(key.encode() + b"d" + struct.pack("!H", got.get(a, 0)) + b"x" * 1100, a); time.sleep(.002)
             else: got[a] = got.get(a, 0) + 1
     threading.Thread(target=udp, daemon=True).start()
-    print("Now run this on the FOREIGN server, within ten minutes, and send what it prints:\n")
+    print(f"Now run this on the {FAR.upper()} server, within ten minutes, and send what it prints THERE:\n")
     print(f"bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/scripts/line-check.sh) {host} {port} {key}\n", flush=True)
     print(f"Nothing more happens here until then. Port {port} is open meanwhile, TCP and UDP. Ctrl-C ends it.", flush=True)
     l.settimeout(5); end = time.time() + 600; slots = threading.Semaphore(16)
@@ -84,12 +87,12 @@ if mode == "serve":
         try: s, _ = l.accept()
         except TimeoutError: continue
         threading.Thread(target=held, args=(s,), daemon=True).start()
-    print("\nTime is up." if seen else f"\nTime is up and the foreign server never got here. Was the command run there? Does a firewall close port {port}?")
+    print("\nTime is up." if seen else f"\nTime is up and the other server never got here. Was the command run there? Does a firewall close port {port}?")
 else:
     host, port, key = sys.argv[3], int(sys.argv[4]), sys.argv[5]; lock = threading.Lock()
     print("== takes about one minute", flush=True)
     try: socket.create_connection((host, port), 10).close()
-    except OSError as e: sys.exit(f"The Iran server cannot be reached at port {port} ({type(e).__name__}). Is the command still open there (ten minutes)? Is a firewall in the way?")
+    except OSError as e: sys.exit(f"The other server cannot be reached at port {port} ({type(e).__name__}). Is the command still open there (ten minutes)? Is a firewall in the way?")
     def one(label, tls, what, sni=None):
         try:
             t = time.time(); s = socket.create_connection((host, port), 10); rtt = (time.time() - t) * 1000
@@ -101,10 +104,10 @@ else:
             s.close()
         except Exception as e: r = f"no connection: {type(e).__name__} {e}"[:90]
         with lock: print(f"  {label:<34}{r}", flush=True)
-    print("== slowly, 20 seconds"); T = [threading.Thread(target=one, args=a) for a in (("plain, foreign to Iran", False, "up-slow"), ("plain, Iran to foreign", False, "down-slow"), ("TLS, foreign to Iran", True, "up-slow"), ("TLS, Iran to foreign", True, "down-slow"))]
+    print(f"== {HERE} calls {FAR}. Slowly, 20 seconds"); T = [threading.Thread(target=one, args=a) for a in ((f"plain, {HERE} to {FAR}", False, "up-slow"), (f"plain, {FAR} to {HERE}", False, "down-slow"), (f"TLS, {HERE} to {FAR}", True, "up-slow"), (f"TLS, {FAR} to {HERE}", True, "down-slow"))]
     [t.start() for t in T]; [t.join() for t in T]
     print("== 500 kB at once")
-    for w, word in (("up-bulk", "foreign to Iran"), ("down-bulk", "Iran to foreign")):
+    for w, word in (("up-bulk", f"{HERE} to {FAR}"), ("down-bulk", f"{FAR} to {HERE}")):
         one("plain, " + word, False, w); one("TLS, " + word, True, w); one("TLS with a name, " + word, True, w, "titan")
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     for i in range(200): u.sendto(key.encode() + b"u" + b"x" * 1100, (host, port)); time.sleep(.002)
@@ -113,14 +116,14 @@ else:
     try:
         while n < 200: b = u.recv(2000); n += 1; up = struct.unpack("!H", b[17:19])[0]
     except TimeoutError: pass
-    print(f"== UDP: {up if n else '?'} of 200 packets to Iran, {n} of 200 back")
+    print(f"== UDP: {up if n else '?'} of 200 packets to {FAR}, {n} of 200 back")
 P
 if [[ $# -eq 0 ]]; then
   H=$(sed -n 's/^address *= *"\(.*\)"/\1/p' /etc/titan/tunnels/panel.toml /etc/titan/panel.toml 2>/dev/null | head -n1); [[ -n $H ]] || H=$(hostname -I | awk '{print $1}')
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$D/k" -out "$D/c" -days 2 -subj /CN=line >/dev/null 2>&1 || { echo 'openssl is missing on this server'; exit 1; }
   python3 -I "$D/line.py" "$D" serve "$H"
 else
-  [[ $# -eq 3 && $1 =~ ^[0-9A-Za-z.:-]+$ && $2 =~ ^[0-9]+$ && $3 =~ ^[0-9a-f]{16}$ ]] || { echo 'copy the whole command that the Iran server shows'; exit 1; }
+  [[ $# -eq 3 && $1 =~ ^[0-9A-Za-z.:-]+$ && $2 =~ ^[0-9]+$ && $3 =~ ^[0-9a-f]{16}$ ]] || { echo 'copy the whole command that the other server shows'; exit 1; }
   {
     echo "== $(titan version 2>/dev/null) | $(. /etc/os-release; echo "$PRETTY_NAME") | $(uname -r) | mtu_probing $(cat /proc/sys/net/ipv4/tcp_mtu_probing) | $(systemctl is-active titan titan-agent 2>/dev/null | tr '\n' ' ')restarts $(systemctl show -p NRestarts --value titan-agent 2>/dev/null)"
     echo '== the node says'; journalctl -u titan-agent -n 14 --no-pager -o short-iso 2>/dev/null | cut -d' ' -f1,4-
