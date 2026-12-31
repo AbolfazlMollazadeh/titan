@@ -11,11 +11,11 @@ Methods
 * With *Follow the other server to a new address*, strangers can open connections to the port of Raw TCP. Without the keys they get no data through and are closed after 15 seconds, but at
   most 128 connections are held at a time.
 * No compatibility with another tunnel product is claimed or was tested, see `docs/TRANSPORT-COMPATIBILITY.md`.
-* TITAN never uses a source address the server does not have.
+* Except for Spoof, TITAN never uses a source address the server does not have. Spoof forges its source addresses on purpose, both ways: it needs root or CAP_NET_RAW, IPv4, the forged addresses of both ends configured on both, and providers that let spoofed packets out and in. Behind NAT it does not work, because the forged packets cannot be answered to the real address through the NAT. It was not tested on a real line.
 * **VIP works between two TITAN servers only** (0.1.3 or later); its packets are its own. VIP TCP is TCP packets without a connection; firewalls and providers that track
   connections drop it. VIP IPIP, GRE and Bare IP need the whole IP protocol to be let through. VIP was tested in a lab only, never between two real servers, and not on an ARM machine.
 
-Error correction (TITAN UDP and VIP)
+Error correction (TITAN UDP, Spoof and VIP)
 * Needs 0.1.4 on both servers. Raw TCP, ICMP, GRE, IPIP, ESP and the Reverse methods do not have it.
 * It repairs scattered losses. A gap longer than the repair packets of a group stays lost, and the connection inside sends it again.
 * The repair packets need bandwidth: from 3 % at very low loss to 75 % above 6 % loss. If the line loses packets because it is full, more packets do not help; switch it off there.

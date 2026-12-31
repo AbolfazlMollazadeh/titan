@@ -206,9 +206,24 @@ const fn profile(
         blocked: None,
     }
 }
+/// Spoof, with the Direct methods but after them in number, so that no existing place moves. It needs the forged
+/// addresses of both ends, so it is made by hand, never by a test that knows none.
+pub const SPOOF: Method = Method {
+    slot: 16,
+    id: "ip.spoof",
+    family: Family::Ip,
+    name: "Spoof",
+    transport: Some(Transport::Spoof),
+    engine: 1,
+    security: "noise-ikpsk2-aes256gcm",
+    place: Place::Userspace,
+    summary: "Encrypted IP tunnel in UDP packets with forged source addresses, both ways.               Both servers must be able to send spoofed packets.",
+    blocked: None,
+};
+
 /// Everything that can be made and tested.
 pub fn all() -> impl Iterator<Item = &'static Method> {
-    METHODS.iter().chain(&VIP)
+    METHODS.iter().chain([&SPOOF]).chain(&VIP)
 }
 
 /// Why there is no WebSocket without TLS.
@@ -259,7 +274,7 @@ fn legacy(t: Transport) -> String {
     format!(
         "{} belongs to older versions: existing tunnels keep working, but no new ones are made. Choose one of: {}",
         t.name(),
-        METHODS.iter().filter(|m| m.blocked.is_none()).map(|m| m.name).collect::<Vec<_>>().join(", ")
+        all().filter(|m| m.blocked.is_none()).map(|m| m.name).collect::<Vec<_>>().join(", ")
     )
 }
 
@@ -335,6 +350,21 @@ mod tests {
             assert!(Method::find(&m.name.to_lowercase()).map_or(true, |x| x.family != Family::Vip));
             assert!(display(t).starts_with("VIP "));
         }
+    }
+    #[test]
+    fn spoof_is_a_direct_method_of_its_own() {
+        assert_eq!(SPOOF.slot, 16);
+        assert_eq!(Method::find("ip.spoof").unwrap(), &SPOOF);
+        assert_eq!(Method::find("spoof").unwrap(), &SPOOF);
+        assert_eq!(Method::of(Transport::Spoof).unwrap(), &SPOOF);
+        assert!(SPOOF.encrypted() && display(Transport::Spoof) == "Spoof");
+        let t = Transport::Spoof;
+        assert!(t.is_direct() && !t.is_vip() && t.is_plane() && t.has_session() && t.paired() && t.holds(true));
+        assert!(creatable(t).is_ok());
+        // No place of an older method moved, and every place is taken once.
+        let mut slots: Vec<_> = all().map(|m| m.slot).collect();
+        slots.sort_unstable();
+        assert_eq!(slots, (1..=16).collect::<Vec<_>>());
     }
     #[test]
     fn raw_tcp_is_not_reverse_tcp() {

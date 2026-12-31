@@ -57,6 +57,12 @@ fn wanted(data: &Value, own: Transport) -> Result<Vec<Method>, String> {
         if t == own {
             return Err("the fallback needs another protocol: what blocks one blocks the other".into());
         }
+        if t == Transport::Spoof {
+            return Err(
+                "Spoof needs the forged addresses of both ends: make that tunnel first, then put both in a balancer"
+                    .into(),
+            );
+        }
         if all.iter().any(|a| a.transport == m.transport) {
             return Err(format!("{} is chosen twice", m.name));
         }

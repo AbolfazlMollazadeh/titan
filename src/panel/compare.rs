@@ -163,6 +163,10 @@ fn rows(app: &Arc<App>, a: &Ask, iran: End, foreign: End, ci: &Value, cf: &Value
         };
         let status = if !why.is_empty() {
             "unavailable"
+        } else if m.transport == Some(Transport::Spoof) {
+            // A test cannot invent the forged addresses of the two ends.
+            why.push("needs the forged addresses of both ends: make it under New tunnel, then measure it there".into());
+            "skipped"
         } else if a.goal.is_some() && !a.open && !m.encrypted() {
             why.push("it does not encrypt".into());
             "skipped"

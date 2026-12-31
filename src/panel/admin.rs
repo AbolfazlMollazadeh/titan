@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn the_list_is_complete_without_any_server() {
         let c = catalog();
-        assert_eq!(c["methods"].as_array().unwrap().len(), 15);
+        assert_eq!(c["methods"].as_array().unwrap().len(), 16);
         assert!(license()["required"] == false);
     }
 }
