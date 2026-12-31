@@ -2,7 +2,7 @@
 
 **EXPERIMENTAL - NOT PRODUCTION READY.** Test it next to your existing tunnels, not in place of them.
 
-HEKATON is a reverse transport like TCP or QUIC in the same menu. The Iran server listens, the foreign server
+HEKATON is a reverse transport like TCP or QUIC in the same list. The Iran server listens, the foreign server
 connects. It is made for long and lossy paths.
 
 ## Install
@@ -11,8 +11,7 @@ See `docs/INSTALL.md`. With the panel, **Tunnels > New tunnel > HEKATON** sets u
 
 ## Configure
 
-Menu: `sudo titan`, `Tunnels > Create Tunnel > Iran Server > HEKATON`, then the same with
-`Foreign Server` on the other one. Or by command. **1. Iran server**, here for users on ports 443 and 8443:
+In the panel: *New tunnel > Reverse > HEKATON*. Or by command. **1. Iran server**, here for users on ports 443 and 8443:
 
     sudo titan create --transport hekaton --role iran --port 7000 --forward 443,8443
 

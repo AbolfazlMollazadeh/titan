@@ -1,3 +1,16 @@
+# Test results of 0.1.7
+
+0.1.7 changes the installer and what `titan` shows; protocols and engine are those of 0.1.6. Run again on 0.1.7:
+
+| Test | Passed | Failed |
+|---|---|---|
+| `cargo test` | 170 | 0 |
+| `tests/menu.sh` (new), `backup.sh`, `reverse.sh hekaton`, `ip.sh vipudp vip`, `fallback.sh cut tcp hekaton` | 4, 11, 48, 61, 17 | 0 |
+| `tests/panel.sh`, three runs | 117, 117, 115 | 0, 0, 2: the test asked for the export before enough minutes were stored |
+| `tests/install_ask.py`, VM: *No* changes nothing, first installation with questions, upgrade; then `titan`: address, new password, restart of the panel | all | 0 |
+| `tests/upgrade.sh`, VM: 0.1.6 to 0.1.7 and back | 34 | 0 |
+| Install and update from GitHub, VM: through a pipe, on a terminal, *No*, unknown version, not root | all | 0 |
+
 # Test results of 0.1.6
 
 | Test, run on 0.1.6 | Passed | Failed |

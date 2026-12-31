@@ -1,4 +1,4 @@
-# Known limitations of 0.1.6
+# Known limitations of 0.1.7
 
 **Experimental, not a production release.** All results come from network emulation and virtual
 machines, none from a real line between two countries.

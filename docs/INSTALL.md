@@ -4,8 +4,8 @@ The short way, as root on a server that reaches GitHub:
 
     bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 
-It gets the latest release, checks its SHA-256 against the file next to it on GitHub, and starts the installer below. `iran`, `node` or `standalone` with their options can follow
-the command. Where TITAN is installed already it makes a backup in `/root` and updates. `TITAN_VERSION=0.1.6` before `bash` chooses a version.
+It gets the latest release, checks its SHA-256 against the file next to it on GitHub, and starts the installer below. `iran` or `node` with their options can follow
+the command. Where TITAN is installed already it makes a backup in `/root` and updates. `TITAN_VERSION=0.1.7` before `bash` chooses a version.
 
 What follows is the way with an archive you copied yourself: nothing is compiled and nothing is downloaded from the internet. Needs systemd and glibc 2.31 or later on AMD64 or ARM64.
 
@@ -13,14 +13,14 @@ What follows is the way with an archive you copied yourself: nothing is compiled
 
 Copy the archive for the CPU (`uname -m`: `x86_64` = amd64, `aarch64` = arm64) and its `.sha256` file to the server, then:
 
-    sha256sum -c TITAN-v0.1.6-linux-amd64.tar.gz.sha256
-    tar xzf TITAN-v0.1.6-linux-amd64.tar.gz
-    cd TITAN-v0.1.6-linux-amd64
+    sha256sum -c TITAN-v0.1.7-linux-amd64.tar.gz.sha256
+    tar xzf TITAN-v0.1.7-linux-amd64.tar.gz
+    cd TITAN-v0.1.7-linux-amd64
     sudo ./install.sh iran
 
 It asks for the server address, the panel port, a user name, a password, the secret path and the certificate, and offers
 the accelerator if this kernel can run it. Enter accepts the suggestion each time. At the end it shows the address of the
-panel. **Save the password; it is not shown again.** `sudo ./install.sh` without a word shows a menu with all six modes.
+panel. **Save the password; it is not shown again.** `sudo ./install.sh` without a word does the same.
 
 Open the panel port (TCP) and the tunnel ports (TCP, for HEKATON also UDP) in your firewall. TITAN never changes it.
 
@@ -49,13 +49,10 @@ shows it as online after a few seconds. For servers that cannot be reached that 
 Then create tunnels in the panel: **Add tunnel**. It sets up both servers, also when neither of them is the one with
 the panel; their traffic never passes the panel's server.
 
-## 3. Engine and command line only
+## 3. A server that has TITAN already
 
-    sudo ./install.sh standalone          # both servers, no panel; see docs/CLI.md
-    sudo titan
-
-A panel can be added later: `sudo titan panel setup`. A server that has TITAN already is connected to a panel
-with `sudo titan node join CODE`; its existing tunnels are kept and shown.
+It is connected to a panel with the code the panel shows under *Nodes > Add node > TITAN is installed there already*: `sudo titan`, *Connect this server to a panel*.
+Its existing tunnels are kept and shown.
 
 ## Look before you install, repair, remove
 

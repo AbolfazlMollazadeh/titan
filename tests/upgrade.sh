@@ -62,10 +62,12 @@ kill -INT $p; wait $p 2>/dev/null
 if titan methods >/dev/null 2>&1; then
   U=$(titan create --transport vip.udp --role iran --remote 192.0.2.2 --address 10.9.7.1/30 --peer-address 10.9.7.2 --name newkind 2>&1) && ok 'a tunnel of a new kind' || bad "$U"
   U=$(titan set newkind error_correction=strong 2>&1) && ok '...with a setting only this version has' || bad "$U"
-  if [[ $OV = 0.1.[45]* ]]; then # no new kind of tunnel since 0.1.4: the way back is open, and the tunnel stays
+  if [[ $OV = 0.1.[4-9]* ]]; then # no new kind of tunnel since 0.1.4: the way back is open, and the tunnel stays
     U=$(titan balancer save spare --ports 9777 --tunnels newkind,gre-1 --strategy failover --max-loss 5 2>&1) && ok 'a balancer that watches the loss' || bad "$U"
+    if [[ $OV = 0.1.[45]* ]]; then # 0.1.6 and later know the loss limit
     bash /usr/local/lib/titan/update.sh --rollback --yes >"$W/rb" 2>&1 && bad 'rolled back over a setting the old version does not know' || { [ "$(titan version | cut -d" " -f2)" != "$OV" ] && wait_state peer && ok 'the rollback refuses, nothing changed' || bad "$(cat "$W/rb")"; }
     titan balancer save spare --ports 9777 --tunnels newkind,gre-1 --strategy failover --max-loss off >/dev/null 2>&1 && ok 'the loss limit is taken out' || bad 'max-loss off'
+    fi
     bash /usr/local/lib/titan/update.sh --rollback --yes >"$W/rb" 2>&1 && [ "$(titan version | cut -d" " -f2)" = "$OV" ] && ok 'rolled back with a tunnel made by the new version' || bad "$(cat "$W/rb")"
     wait_state gre-1 && wait_state peer && ok '...the old tunnels are Connected' || bad 'not connected after the rollback'
     titan settings newkind | grep -qx 'error_correction=strong' && ip -o link | grep -q tt-newkind && ok '...the new tunnel is kept, with its setting' || bad "$(titan settings newkind 2>&1)"

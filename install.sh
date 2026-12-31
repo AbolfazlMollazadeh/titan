@@ -4,9 +4,9 @@
 # From an unpacked release archive it uses the local files only and downloads nothing. Started without one,
 #   bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 # it gets the latest release from GitHub, checks its SHA-256 and goes on from there; TITAN that is installed already is updated.
-#   TITAN_VERSION=0.1.6           this version instead of the latest one
+#   TITAN_VERSION=0.1.7           this version instead of the latest one
 #
-#   install.sh                    asks what to do (without a terminal: installs or upgrades)
+#   install.sh                    sets up the web panel, or upgrades (without a terminal: engine only, or upgrades)
 #   install.sh iran [OPTIONS]     web panel and engine; OPTIONS go to 'titan panel setup'
 #   install.sh node [--code CODE] foreign or additional Iran server: engine and agent, no web panel;
 #                                 the join code says which of the two
@@ -35,7 +35,7 @@ online() {
   [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$ ]] || stop 'no released version found'
   [[ ! -x $bin ]] || have=$("$bin" version 2>/dev/null | awk '{print $2}') || have=''
   if [[ -n $have && $# -eq 0 ]]; then
-    if [[ $have == "$v" ]]; then echo "TITAN $v is installed already. Menu: titan"; exit 0; fi
+    if [[ $have == "$v" ]]; then echo "TITAN $v is installed already. Address of the panel, new password: titan"; exit 0; fi
     [[ $(printf '%s\n' "$have" "$v" | sort -V | tail -n1) == "$v" ]] || stop "TITAN $have is installed and newer than $v; nothing changed"
   fi
   n=TITAN-v$v-linux-$arch; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -55,7 +55,7 @@ online() {
     echo "Backup, holds private keys: $u"
     "$bin" backup "$u" || stop 'the backup failed; nothing changed'
     "$bin" update "$W/$n.tar.gz" --yes || exit
-    echo 'Way back: titan update --rollback. Other servers: titan node update NAME'
+    echo 'Way back: titan update --rollback. Next the other servers: in the panel, Nodes, Update.'
     exit 0
   fi
   tar xzf "$W/$n.tar.gz" -C "$W" --no-same-owner
@@ -93,21 +93,15 @@ HAVE=''; if [[ -x $BIN ]]; then HAVE=standalone; [[ ! -f $CONF/node.toml ]] || H
 # Started by the updater of an older version: no questions.
 if ps -o args= -p "$PPID" 2>/dev/null | grep -q 'update\.sh'; then TTY=''; fi
 if [[ -z $MODE && -n $TTY && -z $ACCEL ]]; then
-  printf '\n%sTITAN TUNNEL%s  %s\n%sINM LABS%s\n' "$G" "$Z" "$(cat VERSION 2>/dev/null)" "$D" "$Z"
-  [[ -z $HAVE ]] || echo "  Installed here: $("$BIN" version 2>/dev/null), $HAVE"
-  head1 INSTALL
-  echo '  1. Iran Server       Web panel and engine (one panel manages all servers)'
-  echo '  2. Node              Foreign or additional Iran server: lightweight agent, no panel'
-  echo '  3. Standalone CLI    Engine and command line only'
-  echo '  4. Upgrade           Keep everything, install this version'
-  echo '  5. Repair            Put all program files back and check them'
-  echo '  6. Uninstall'
-  echo '  0. Exit'
-  while :; do
-    ask 'Select an option' c
-    case $c in 1) MODE=iran;; 2) MODE=node;; 3) MODE=standalone;; 4) MODE=upgrade;; 5) MODE=repair;; 6) MODE=uninstall;; 0) exit 0;;
-      *) echo "  ${R}✗${Z} Invalid choice. Enter a number between 0 and 6."; continue;; esac; break
-  done
+  printf '\n%sTITAN TUNNEL%s  %s\n' "$G" "$Z" "$(cat VERSION 2>/dev/null)"
+  if [[ $HAVE == iran || $HAVE == node ]]; then echo "  Installed here: $("$BIN" version 2>/dev/null). It gets this version; everything is kept."; MODE=upgrade
+  elif [[ $KIND == node ]]; then MODE=node
+  else
+    echo '  This sets up the web panel on this server, your Iran server.'
+    echo '  A foreign server gets its command from the panel: Nodes, Add node.'
+    yes 'Go on?' y 'Y/n' || { echo 'Nothing changed.'; exit 0; }
+    MODE=iran
+  fi
 fi
 if [[ $MODE == uninstall ]]; then [[ -n $HAVE ]] || die 'TITAN is not installed'; exec bash ./uninstall.sh; fi
 case $MODE in
@@ -247,8 +241,7 @@ case $MODE in
     if [[ $WHAT == setup && ( $HAVE != iran || ${#ARGS[@]} -gt 0 ) ]]; then
       [[ -n $TTY ]] || ARGS+=(--yes)
       "$PANEL" setup ${ARGS[@]+"${ARGS[@]}"} || { warn 'the engine is installed; the panel is not set up yet. Again: titan panel setup'; exit 1; }
-      echo; echo "  Next: open the panel, choose Nodes, Add node, and run the command it shows on that"
-      echo '  server. The same from here: titan node add NAME (--iran for an additional Iran server)'
+      echo; echo '  Next: open the panel, choose Nodes, Add node, and run the command it shows on the foreign server.'
     fi;;
   node)
     if [[ -z $CODE && $WHAT == setup && $HAVE != node && -n $TTY ]]; then
@@ -260,4 +253,5 @@ case $MODE in
       good 'this server is a node of the panel; everything else is done there'
     elif [[ $HAVE != node ]]; then warn 'not connected to a panel yet: titan node join CODE'; fi;;
 esac
-echo; echo "$V installed. Run: titan"
+echo; echo "$V installed."
+case $MODE in iran) echo 'Everything is done in the web panel. Its address, or a new password: titan';; node) echo 'Everything is done in the web panel on your Iran server.';; *) echo 'Run: titan';; esac

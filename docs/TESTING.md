@@ -29,7 +29,7 @@ Protocols of older versions can only be created by a build with `--features lega
 | `tests/fallback.sh loss\|cut FIRST SECOND [THIRD]` | the first tunnel loses packets or is cut off: who takes over, when, and the way back; `OLD=` an older foreign end |
 | `tests/balancer.sh` | one port over several tunnels: strategies, weights, failure of a tunnel, changes under load |
 | `tests/spread.sh [ROUNDS]` | modes strong and max: transfers that end just when more links join |
-| `tests/menu.sh` | menu and wizards through a pseudo terminal |
+| `tests/menu.sh` | what `titan` shows, through a pseudo terminal |
 | `tests/install.sh ARCHIVE before\|after` | **changes the machine**: installer, reboot, upgrade, rollback, uninstall. Disposable VM only |
 | `tests/upgrade.sh OLD NEW` | **changes the machine**: upgrade under traffic, adoption of the kernel tunnel, migration, rollback. Disposable VM only |
 | `tests/legacy.sh OLDBIN [TRANSPORT...]` | tunnels of an older version: old and new ends mixed, both new, back again; files unchanged |

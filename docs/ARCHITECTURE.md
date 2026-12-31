@@ -1,9 +1,9 @@
 # Architecture
 
-One executable. `titan engine` is the only long-running process; the CLI and the Bash menu talk to it over
+One executable. `titan engine` is the only long-running process; the panel, the agent and the `titan` commands talk to it over
 `/run/titan/control.sock`.
 
-    menu.sh -> titan CLI -> control socket (JSON) -> Engine -> supervisor per tunnel
+    titan COMMAND -> control socket (JSON) -> Engine -> supervisor per tunnel
                                                               |- direct.rs    kernel tunnels via netlink
                                                               |- plane/       TITAN UDP, ICMP, keys of ESP
                                                               |- forward/     ports: TITAN, nftables, HAProxy

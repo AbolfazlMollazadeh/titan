@@ -1,6 +1,7 @@
-# Command line
+# Commands for scripts and repair
 
-`titan` without arguments opens the menu. Everything the menu does is a subcommand. All commands need root.
+**You do not need this page to use TITAN: everything is done in the web panel.** `titan` without arguments shows the address of the panel, makes a new password, updates and
+removes TITAN. The commands below are what the engine offers to the panel, to scripts and for repair. All need root.
 
     titan methods                                                                 # all protocols, what works here and why not
     titan create --transport ip.udp --role iran --remote 198.51.100.2 --forward 443
@@ -83,7 +84,7 @@ order), `source` (same user, same tunnel). `--max-loss 1-50|off` belongs to `fai
 They use the same checks and the same job as the pages, so a test started here is visible there. `--json` prints the full result.
 Leaving with Ctrl-C does not end a test.
 
-## Settings (`titan set`, menu: Tunnels > Manage Tunnels > Edit)
+## Settings (`titan set`)
 
 A change that fails to apply restores the previous settings.
 

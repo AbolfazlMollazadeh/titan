@@ -163,4 +163,4 @@ per tunnel or server and day). Export: `titan panel export FILE.csv` or `.json`.
 
 `titan panel status | setup | password | restart | stop | tunnels | tunnel add | test | link | speed | mtu | tests | observe [start H|stop] | export FILE [H] | remove`,
 `titan node list | add NAME [--iran] | update NAME | revoke NAME | remove NAME`. Forgotten the password: `titan panel password`.
-Panel, menu and command line work on the same engine and files, so a change made in one is visible in the others.
+Panel and commands work on the same engine and files, so a change made in one is visible in the others.

@@ -1,8 +1,11 @@
 # Changelog
 
-## Repository, after 0.1.6
+## 0.1.7 - EXPERIMENTAL, NOT PRODUCTION READY
 
-* **One line installs and updates**: `install.sh` started from GitHub gets the latest release, checks it, installs it, or makes a backup and updates. The programs of 0.1.6 are the same.
+* **Everything is in the web panel.** The long menu of `titan` is gone. It shows the address of the panel and has only what cannot be done there: new password, restart of the panel, update, removal.
+* **One line installs and updates**: `install.sh` started from GitHub gets the latest release, checks it and sets up the panel, or makes a backup and updates.
+* The installer no longer asks which of six kinds to install. The panel has the command for updating.
+* Tunnels, protocols and settings are the same as in 0.1.6; both versions work together. The `titan` commands for scripts are kept (`docs/CLI.md`).
 
 ## 0.1.6 - EXPERIMENTAL, NOT PRODUCTION READY
 

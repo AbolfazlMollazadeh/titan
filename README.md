@@ -41,7 +41,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 
 ## چه کار می‌کند؟
 
-پورت‌های سرور ایران را از داخل یک تانل به سرور خارج می‌رساند. یک سرور ایران پنل وب دارد؛ بقیهٔ سرورها (خارج یا ایران) فقط یک نود سبک دارند و از همان پنل کنترل می‌شوند. همه چیز از خط فرمان هم شدنی است.
+پورت‌های سرور ایران را از داخل یک تانل به سرور خارج می‌رساند. یک سرور ایران پنل وب دارد؛ بقیهٔ سرورها (خارج یا ایران) فقط یک نود سبک دارند و از همان پنل کنترل می‌شوند. ساخت تانل، پورت‌ها، تست‌ها و لاگ‌ها همه در پنل است.
 
 * **فالبک خودکار:** اگر پروتکل اصلی قطع شود یا زیاد پکت گم کند، کاربرهای تازه خودکار از پروتکل بعدی می‌روند؛ مثلاً TCP، بعد HEKATON، بعد WS.
 * **اصلاح خطا:** در TITAN UDP و VIP بخشی از بسته‌های گم‌شده بدون ارسال دوباره بازسازی می‌شود.
@@ -78,7 +78,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 
 <div dir="rtl">
 
-در منو **1. Iran Server** را انتخاب کنید و به چند سؤال جواب بدهید؛ Enter پیشنهاد خودش را قبول می‌کند. این دستور آخرین نسخه را از گیت‌هاب می‌گیرد، چک‌سام آن را بررسی می‌کند و بعد نصب می‌کند.
+به چند سؤال جواب بدهید؛ Enter پیشنهاد خودش را قبول می‌کند. این دستور آخرین نسخه را از گیت‌هاب می‌گیرد، چک‌سام آن را بررسی می‌کند و بعد نصب می‌کند.
 
 آخر نصب، آدرس پنل نشان داده می‌شود. **رمز را همان‌جا ذخیره کنید؛ دوباره نشان داده نمی‌شود.** هشدار مرورگر به‌خاطر گواهی خودامضا است؛ اثر انگشت آن را یک بار با چیزی که نصب نشان داد مقایسه کنید.
 
@@ -92,8 +92,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 <div dir="ltr">
 
 ```bash
-sha256sum -c TITAN-v0.1.6-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.6-linux-amd64.tar.gz
-cd TITAN-v0.1.6-linux-amd64 && sudo ./install.sh iran
+sha256sum -c TITAN-v0.1.7-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.7-linux-amd64.tar.gz
+cd TITAN-v0.1.7-linux-amd64 && sudo ./install.sh iran
 ```
 
 </div>
@@ -121,21 +121,20 @@ cd TITAN-v0.1.6-linux-amd64 && sudo ./install.sh iran
 
 ## آپدیت، برگشت و حذف
 
-**آپدیت:** همان دستور نصب را دوباره بزنید. اول در `/root` بکاپ می‌گیرد، بعد آپدیت می‌کند و تانل‌ها و تنظیمات می‌مانند. اگر از قبل آخرین نسخه را داشته باشید، کاری نمی‌کند. اول سرور ایران، بعد نودها:
+**آپدیت:** همان دستور نصب را دوباره بزنید. اول در `/root` بکاپ می‌گیرد، بعد آپدیت می‌کند و تانل‌ها و تنظیمات می‌مانند. اگر از قبل آخرین نسخه را داشته باشید، کاری نمی‌کند. اول سرور ایران، بعد هر نود از پنل: **Nodes** و بعد **Update**.
 
 </div>
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 
-titan node update 'NODE NAME'      # prints the command for that node / دستور همان نود را چاپ می‌کند
 titan update --rollback            # back to the version before / برگشت به نسخهٔ قبل
 titan uninstall                    # asks first / اول می‌پرسد
 ```
 
 <div dir="rtl">
 
-با فایل دستی: `titan update TITAN-v0.1.6-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
+با فایل دستی: `titan update TITAN-v0.1.7-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
 
 فایل بکاپ کلیدهای خصوصی دارد؛ آن را به کسی ندهید.
 
@@ -146,6 +145,7 @@ titan uninstall                    # asks first / اول می‌پرسد
 | تانل روی Connecting یا Waiting مانده | پورت تانل را در فایروال **هر دو سرور** و پنل دیتاسنتر باز کنید (HEKATON هم TCP و هم UDP). GRE، IPIP، ICMP و بیشتر پروفایل‌های VIP باید خود پروتکل IP باز باشد، نه فقط پورت. |
 | وصل است ولی کند است | در صفحهٔ تانل، **What limits real users** را بزنید؛ بعد در Tests پروتکل‌ها را مقایسه کنید. |
 | نود آفلاین است | روی همان سرور: `journalctl -u titan-agent -n 50` |
+| آدرس پنل یا رمز را گم کرده‌ام | روی سرور ایران `titan` را بزنید: آدرس را نشان می‌دهد و رمز تازه می‌سازد. |
 | پنل باز نمی‌شود | روی سرور ایران: `systemctl status titan-panel`. تانل‌ها بدون پنل هم کار می‌کنند. |
 | بقیه | `sudo titan diagnose` گلوگاه را پیدا می‌کند و چیزی را تغییر نمی‌دهد. |
 
@@ -172,7 +172,7 @@ titan uninstall                    # asks first / اول می‌پرسد
 
 ## What it does
 
-TITAN carries the ports of a server in Iran through a tunnel to a foreign server. One Iran server has the web panel; all other servers, foreign or in Iran, run a lightweight node and are controlled from that panel. Everything can be done from the command line, too.
+TITAN carries the ports of a server in Iran through a tunnel to a foreign server. One Iran server has the web panel; all other servers, foreign or in Iran, run a lightweight node and are controlled from that panel. Tunnels, ports, tests and logs are all in the panel.
 
 * **Fallback:** if the main protocol is cut off or loses too many packets, new users go over the next one by themselves, for example TCP, then HEKATON, then WS.
 * **Error correction:** TITAN UDP and VIP rebuild part of the lost packets without sending them again.
@@ -206,7 +206,7 @@ TITAN carries the ports of a server in Iran through a tunnel to a foreign server
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 ```
 
-Choose **1. Iran Server** in the menu and answer a few questions; Enter accepts the suggestion. The command gets the latest release from GitHub, checks its SHA-256 and installs it.
+Answer a few questions; Enter accepts the suggestion. The command gets the latest release from GitHub, checks its SHA-256 and installs it.
 
 At the end it shows the address of the panel. **Save the password; it is not shown again.** The browser warns about the self-signed certificate; compare its fingerprint once with the one the installer shows.
 
@@ -218,8 +218,8 @@ At the end it shows the address of the panel. **Save the password; it is not sho
 Get the two files for your processor (`amd64` or `arm64`) from the [download page](https://github.com/AbolfazlMollazadeh/titan/releases/latest) elsewhere, copy them next to each other to the server, then:
 
 ```bash
-sha256sum -c TITAN-v0.1.6-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.6-linux-amd64.tar.gz
-cd TITAN-v0.1.6-linux-amd64 && sudo ./install.sh iran
+sha256sum -c TITAN-v0.1.7-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.7-linux-amd64.tar.gz
+cd TITAN-v0.1.7-linux-amd64 && sudo ./install.sh iran
 ```
 
 Nothing is downloaded this way.
@@ -239,15 +239,6 @@ In the panel: **New tunnel**, then category, protocol, the two servers and the p
 <td><img src="docs/images/phone.png" alt="The panel on a phone" width="200"></td>
 </tr></table>
 
-**Without a panel:** `sudo ./install.sh standalone` on both servers, then `sudo titan` for the menu, or:
-
-```bash
-sudo titan create --transport hekaton --role iran --port 7000 --forward 443                     # prints a pairing token
-sudo titan create --transport hekaton --role foreign --server IRAN-IP --port 7000 --token -     # on the other server; paste the token
-```
-
-The token works once, for 24 hours. Treat it like a password. The foreign server only accepts target ports it was told to allow: the token carries the ports of that moment.
-
 ## Fallback
 
 * For an existing tunnel: menu with the three dots, **Add fallback**. Up to four protocols in the order you like.
@@ -257,17 +248,16 @@ The token works once, for 24 hours. Treat it like a password. The foreign server
 
 ## Update, way back, removal
 
-Run the install command again. It makes a backup in `/root`, then updates; tunnels and settings stay. If you have the latest version it does nothing. The Iran server first, then the nodes:
+Run the install command again. It makes a backup in `/root`, then updates; tunnels and settings stay. If you have the latest version it does nothing. The Iran server first, then each node from the panel: **Nodes**, then **Update**.
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 
-titan node update 'NODE NAME'      # prints the command for that node
 titan update --rollback            # back to the version before
 titan uninstall                    # asks first
 ```
 
-By hand: `titan update TITAN-v0.1.6-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
+By hand: `titan update TITAN-v0.1.7-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
 
 Details: [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md)
 
@@ -278,6 +268,7 @@ Details: [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md
 | The tunnel stays in Connecting or Waiting | Open the tunnel port in the firewall of **both servers** and of the provider (HEKATON: TCP and UDP). GRE, IPIP, ICMP and most VIP profiles need the IP protocol itself, not just a port. |
 | Connected but slow | **What limits real users** on the page of the tunnel; then compare the protocols in Tests. |
 | A node is offline | On that server: `journalctl -u titan-agent -n 50` |
+| Lost the address or the password | On the Iran server run `titan`: it shows the address and makes a new password. |
 | The panel does not open | On the Iran server: `systemctl status titan-panel`. Tunnels work without the panel. |
 | Anything else | `sudo titan diagnose` looks for the bottleneck and changes nothing. |
 
@@ -299,7 +290,7 @@ The full list: [docs/LIMITATIONS.md](docs/LIMITATIONS.md)
 | | |
 |---|---|
 | [INSTALL](docs/INSTALL.md) · [UPGRADE](docs/UPGRADE.md) · [ROLLBACK](docs/ROLLBACK.md) | installation, upgrade, way back, backup, removal |
-| [PANEL](docs/PANEL.md) · [CLI](docs/CLI.md) | web panel; command line and menu |
+| [PANEL](docs/PANEL.md) | the web panel |
 | [VIP](docs/VIP.md) · [HEKATON](docs/HEKATON.md) · [MODES](docs/MODES.md) | the protocols and their settings |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) · [SECURITY](docs/SECURITY.md) | how it works, how it is protected |
 | [TEST-RESULTS](docs/TEST-RESULTS.md) · [PERFORMANCE](docs/PERFORMANCE-REPORT.md) | what was tested and measured, and what was not |
