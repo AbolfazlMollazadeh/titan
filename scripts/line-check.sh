@@ -55,10 +55,12 @@ if mode == "serve":
     port = l.getsockname()[1]
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("0.0.0.0", port))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(D + "/c", D + "/k")
+    seen = []
     def one(s):
         try:
             s.settimeout(15); w = line(s)
             if len(w) != 3 or not hmac.compare_digest(w[0], key): return
+            if not seen: seen.append(1); print("\nThe foreign server is here. The result appears THERE, in one to four minutes.", flush=True)
             if w[1] == "tls": s = ctx.wrap_socket(s, server_side=True)
             s.sendall(b"go\n"); work(s, w[2], True); time.sleep(1)
         except (OSError, ValueError): pass
@@ -74,7 +76,7 @@ if mode == "serve":
     threading.Thread(target=udp, daemon=True).start()
     print("Now run this on the FOREIGN server, within ten minutes, and send what it prints:\n")
     print(f"bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/scripts/line-check.sh) {host} {port} {key}\n", flush=True)
-    print(f"Port {port} is open meanwhile, TCP and UDP. Ctrl-C ends it.", flush=True)
+    print(f"Nothing more happens here until then. Port {port} is open meanwhile, TCP and UDP. Ctrl-C ends it.", flush=True)
     l.settimeout(5); end = time.time() + 600; slots = threading.Semaphore(16)
     def held(s):
         with slots: one(s)
@@ -82,8 +84,12 @@ if mode == "serve":
         try: s, _ = l.accept()
         except TimeoutError: continue
         threading.Thread(target=held, args=(s,), daemon=True).start()
+    print("\nTime is up." if seen else f"\nTime is up and the foreign server never got here. Was the command run there? Does a firewall close port {port}?")
 else:
     host, port, key = sys.argv[3], int(sys.argv[4]), sys.argv[5]; lock = threading.Lock()
+    print("== takes one to four minutes", flush=True)
+    try: socket.create_connection((host, port), 10).close()
+    except OSError as e: sys.exit(f"The Iran server cannot be reached at port {port} ({type(e).__name__}). Is the command still open there (ten minutes)? Is a firewall in the way?")
     def one(label, tls, what, sni=None):
         try:
             t = time.time(); s = socket.create_connection((host, port), 10); rtt = (time.time() - t) * 1000
