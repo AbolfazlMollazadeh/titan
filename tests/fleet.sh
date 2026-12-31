@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One panel, two Iran and two foreign servers: roles, tunnels between two nodes that do not
 # touch the panel's server, forwarded ports, comparison, partial failures, clean-up.
-# usage: fleet.sh [STAGE...]     stages: base ip link balance compare paths failures cli (default: these), find
+# usage: fleet.sh [STAGE...]     stages: base ip link balance compare paths failures cli (default: these), find, narrow (large packets vanish; PROBING=1: with tcp_mtu_probing)
 # OLD=DIR OLDN="f1 ..." runs the engine and agent of these servers from an older release, for the stage mixed.
 # HOLD=1 leaves everything running for a browser until Enter is pressed.
 set -u

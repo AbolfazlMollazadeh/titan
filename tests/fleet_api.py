@@ -242,3 +242,16 @@ if stage == "ip":
     n, d = c.post(f"tunnels/{q(N)}/go-back"); ok("back again", n == 200 and until(lambda: tun(K)["state"] == "connected" and tun(N)["state"] == "stopped"), d); ok("users get in through the old one", *user("tcp", "10.70.0.2", 8110))
     os.kill(int(open(f"{W}/f1/apid").read()), signal.SIGSTOP); n, d = c.post(f"tunnels/{q(K)}/migrate", {"to": "ip.icmp", "name": "x3"}); os.kill(int(open(f"{W}/f1/apid").read()), signal.SIGCONT); ok("a node that does not answer: nothing is moved", n == 400 and user("tcp", "10.70.0.2", 8110)[0], d)
     for k in (K, N): c.post(f"tunnels/{q(k)}/delete")
+if stage == "narrow":
+    # Large packets vanish between Helsinki and the panel without a word, small ones pass: a common fault of long paths.
+    for x in ("i1", "f2"):
+        for a in (("ip", "link", "set", "eth0", "gso_max_segs", "1"), ("ethtool", "-K", "eth0", "gro", "off", "gso", "off", "tso", "off")): run(x, *a)
+    for x, src in (("i1", "10.70.0.4"), ("f2", "10.70.0.1")): r = run(x, "iptables", "-t", "raw", "-A", "PREROUTING", "-s", src, "-p", "tcp", "-m", "length", "--length", "1401:", "-j", "DROP"); ok("the line loses large packets", r.returncode == 0, r.stderr)
+    P_ = os.environ.get("PROBING")
+    if P_:
+        for x in ("i1", "f2"): r = run(x, "sysctl", "-w", "net.ipv4.tcp_mtu_probing=1"); print(r.stdout, r.stderr)
+    until(lambda: any(n["name"] == "Helsinki" and n["online"] for n in state()["nodes"]), 10)
+    t = time.time(); n, d = c.post("compare", {"iran": 0, "node": F2, "dry": True}); s = time.time() - t
+    ok("the servers of a new tunnel are asked all the same", n == 200 and s < 8, (n, round(s, 1), d if n != 200 else len(json.dumps(d))))
+    t = time.time(); n, d = c.post("plan", {"iran": 0, "node": F2, "transport": "rawtcp"}); ok("and the tunnel is planned", n == 200 and time.time() - t < 8, (n, round(time.time() - t, 1), d))
+    print("answer of the node:", len(json.dumps(c.get(f"servers/{F2}/capabilities"))), "bytes")
