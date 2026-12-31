@@ -1,0 +1,20 @@
+# EXAMPLE. <KEY> is made by `titan create`; see README.md
+schema = 1
+name = "hekaton-1"
+role = "iran"
+transport = "hekaton"
+enabled = true
+
+[reverse]
+port = 7000
+forward = "443,8443,53/udp"
+peer_fingerprint = "<KEY>"
+target_host = "127.0.0.1"
+max_connections = 8192
+max_udp_flows = 4096
+udp_idle_secs = 120
+fec = 0
+
+[reverse.identity]
+cert = "<KEY>"
+key = "<KEY>"

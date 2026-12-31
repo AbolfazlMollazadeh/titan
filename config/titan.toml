@@ -1,0 +1,21 @@
+# Example tunnel files. The engine creates and edits the real ones in
+# /etc/titan/tunnels/<name>.toml (mode 0600); use `titan create` and `titan set`.
+# `titan check-config` validates them. Reverse tunnels contain generated keys and
+# cannot be written by hand, so only a direct example is given here.
+schema = 1
+name = "gre-1"          # must match the file name
+role = "iran"           # iran | foreign
+transport = "gre"
+enabled = true
+
+[direct]
+remote = "198.51.100.2"
+# local = "203.0.113.2" # omit: follow the routing table
+address = "10.200.0.1/30"
+peer_address = "10.200.0.2"
+# mtu = 1476            # omit: derive from link and path
+ttl = 64
+# key = 7
+mss_clamp = false
+# routes = ["10.50.0.0/16"]
+# rate_limit = 950      # Mbit/s this server sends; see docs/CLI.md

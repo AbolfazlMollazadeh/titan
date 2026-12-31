@@ -1,0 +1,57 @@
+# The web panel. Runs on the Iran server only. Tunnels are carried by titan.service and
+# do not notice when this service stops, restarts or fails.
+[Unit]
+Description=TITAN TUNNEL web panel
+After=network-online.target titan.service
+Wants=network-online.target
+ConditionPathExists=/etc/titan/panel.toml
+StartLimitIntervalSec=300
+StartLimitBurst=20
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/local/bin/titan-panel serve
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+RuntimeDirectory=titan-panel
+RuntimeDirectoryMode=0700
+ConfigurationDirectory=titan
+ConfigurationDirectoryMode=0700
+StateDirectory=titan
+StateDirectoryMode=0700
+UMask=0077
+# Memory of a password check or a large answer goes back to the system at once (glibc).
+Environment=MALLOC_MMAP_THRESHOLD_=131072 MALLOC_ARENA_MAX=2
+LimitNOFILE=8192
+LimitCORE=0
+# Never in the way of the tunnels.
+Nice=5
+MemoryMax=192M
+TasksMax=64
+
+# Root only to read the private files and to reach the engine; it has no root powers.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

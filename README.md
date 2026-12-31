@@ -1,0 +1,267 @@
+<div align="center">
+
+# TITAN TUNNEL
+
+**Linux tunnel engine with a web panel, made for lines that drop, lose packets or get blocked**
+
+**موتور تانل لینوکس با پنل وب، برای خط‌هایی که قطع می‌شوند، پکت گم می‌کنند یا بسته می‌شوند**
+
+v0.1.6 · INM LABS · AGPL-3.0-only · Linux AMD64 / ARM64
+
+### [فارسی](#fa) · [English](#en) · [Download / دانلود](https://github.com/AbolfazlMollazadeh/titan/releases/latest)
+
+<img src="docs/images/overview.png" alt="TITAN web panel" width="820">
+
+</div>
+
+> [!WARNING]
+> **Experimental.** Tested in a lab, never on a real line between two countries. Try it next to your present tunnel, not in place of it.
+>
+> **آزمایشی است.** فقط در آزمایشگاه تست شده، نه روی خط واقعی بین دو کشور. کنار تانل فعلی‌تان امتحانش کنید، نه به‌جای آن.
+
+---
+
+<a id="fa"></a>
+
+<div dir="rtl">
+
+# فارسی
+
+## چه کار می‌کند؟
+
+پورت‌های سرور ایران را از داخل یک تانل به سرور خارج می‌رساند. یک سرور ایران پنل وب دارد؛ بقیهٔ سرورها (خارج یا ایران) فقط یک نود سبک دارند و از همان پنل کنترل می‌شوند. همه چیز از خط فرمان هم شدنی است.
+
+* **فالبک خودکار:** اگر پروتکل اصلی قطع شود یا زیاد پکت گم کند، کاربرهای تازه خودکار از پروتکل بعدی می‌روند؛ مثلاً TCP، بعد HEKATON، بعد WS.
+* **اصلاح خطا:** در TITAN UDP و VIP بخشی از بسته‌های گم‌شده بدون ارسال دوباره بازسازی می‌شود.
+* **بالانسر:** یک پورت روی چند تانل، بر اساس کیفیت، پکت‌لاست یا سرعت.
+* **تست واقعی از داخل پنل:** مقایسهٔ پروتکل‌ها بین دو سرور خودتان، تست سرعت و پیدا کردن گلوگاه.
+* **آپدیت با راه برگشت:** اگر نسخهٔ تازه بالا نیاید، نسخهٔ قبلی خودش برمی‌گردد.
+
+## پروتکل‌ها
+
+| دسته | پروتکل‌ها | رمزنگاری |
+|---|---|---|
+| **Reverse**: سرور خارج به ایران وصل می‌شود | TCP، WS، HEKATON | دارد، TLS 1.3 دوطرفه |
+| **Direct**: هر دو سرور به هم دسترسی دارند | TITAN UDP، Raw TCP، ESP | دارد، AES-256-GCM |
+| | IPIP، GRE، ICMP | **ندارد** |
+| **VIP**: یک موتور با شش شکل بسته | UDP، TCP، ICMP، GRE، IPIP، Bare IP | دارد، با الگوریتم انتخابی؛ قابل خاموش‌کردن |
+
+**از کجا شروع کنم؟** با **HEKATON** در دستهٔ Reverse. اگر وصل نشد یا کند بود، در پنل صفحهٔ **Tests** پروتکل‌ها را بین دو سرور خودتان مقایسه کنید.
+
+## پیش‌نیاز
+
+* دو سرور لینوکس با systemd و glibc نسخهٔ ۲.۳۱ یا بالاتر (مثل Ubuntu 20.04 به بالا)، دسترسی root
+* پردازندهٔ AMD64 یا ARM64 (با دستور `uname -m` ببینید: `x86_64` یعنی amd64 و `aarch64` یعنی arm64)
+* باز بودن پورت پنل و پورت تانل در فایروال. TITAN فایروال را تغییر نمی‌دهد.
+
+## نصب
+
+**۱. روی سرور ایران**
+
+</div>
+
+```bash
+V=0.1.6; A=amd64        # ARM: A=arm64
+curl -fLO "https://github.com/AbolfazlMollazadeh/titan/releases/download/v$V/TITAN-v$V-linux-$A.tar.gz"
+curl -fLO "https://github.com/AbolfazlMollazadeh/titan/releases/download/v$V/TITAN-v$V-linux-$A.tar.gz.sha256"
+sha256sum -c "TITAN-v$V-linux-$A.tar.gz.sha256" && tar xzf "TITAN-v$V-linux-$A.tar.gz"
+cd "TITAN-v$V-linux-$A" && sudo ./install.sh iran
+```
+
+<div dir="rtl">
+
+اگر گیت‌هاب روی سرور باز نمی‌شود، دو فایل را با گوشی یا کامپیوتر از [صفحهٔ دانلود](https://github.com/AbolfazlMollazadeh/titan/releases/latest) بگیرید، روی سرور آپلود کنید و از خط `sha256sum` ادامه دهید. خود نصب چیزی از اینترنت دانلود نمی‌کند.
+
+آخر نصب، آدرس پنل نشان داده می‌شود. **رمز را همان‌جا ذخیره کنید؛ دوباره نشان داده نمی‌شود.** هشدار مرورگر به‌خاطر گواهی خودامضا است؛ اثر انگشت آن را یک بار با چیزی که نصب نشان داد مقایسه کنید.
+
+**۲. روی سرور خارج**
+
+در پنل: **Nodes** و بعد **Add node**. یک نام بدهید، دستور یک‌خطی را کپی کنید و روی سرور خارج اجرا کنید. این دستور یک بار و تا ۳۰ دقیقه کار می‌کند و برنامه را از پنل خودتان می‌گیرد، نه از گیت‌هاب.
+
+**۳. ساخت تانل**
+
+در پنل: **New tunnel**، سپس دسته، پروتکل، دو سرور و پورت‌ها. پنل هر دو طرف را تنظیم می‌کند. در مرحلهٔ پورت‌ها می‌توانید **Fallback** را هم روشن کنید.
+
+## فالبک
+
+<img src="docs/images/fallback.png" alt="Fallback" width="720">
+
+* برای تانل موجود: منوی سه‌نقطه، **Add fallback**. تا چهار پروتکل با ترتیب دلخواه.
+* در آزمایشگاه: قطع کامل بعد از ۵ تا ۹ ثانیه و پکت‌لاست بالای حد (پیش‌فرض ۵٪) معمولاً بعد از ۷ تا ۲۴ ثانیه تشخیص داده شد.
+* وقتی پروتکل اصلی حدود یک دقیقه سالم بماند، کاربرهای تازه برمی‌گردند.
+* اتصال TCP باز منتقل نمی‌شود؛ برنامه باید دوباره وصل شود.
+
+## آپدیت، برگشت و حذف
+
+فایل نسخهٔ تازه و `.sha256` آن را کنار هم بگذارید. اول سرور ایران، بعد نودها:
+
+</div>
+
+```bash
+sudo titan backup /root/titan-backup.tar.gz
+sudo titan update TITAN-v0.1.6-linux-amd64.tar.gz
+sudo titan node update 'NODE NAME'      # prints the command for that node / دستور همان نود را چاپ می‌کند
+
+sudo titan update --rollback            # back to the version before / برگشت به نسخهٔ قبل
+sudo titan uninstall                    # asks first / اول می‌پرسد
+```
+
+<div dir="rtl">
+
+فایل بکاپ کلیدهای خصوصی دارد؛ آن را به کسی ندهید.
+
+## مشکل پیش آمد؟
+
+| نشانه | چه کنم |
+|---|---|
+| تانل روی Connecting یا Waiting مانده | پورت تانل را در فایروال **هر دو سرور** و پنل دیتاسنتر باز کنید (HEKATON هم TCP و هم UDP). GRE، IPIP، ICMP و بیشتر پروفایل‌های VIP باید خود پروتکل IP باز باشد، نه فقط پورت. |
+| وصل است ولی کند است | در صفحهٔ تانل، **What limits real users** را بزنید؛ بعد در Tests پروتکل‌ها را مقایسه کنید. |
+| نود آفلاین است | روی همان سرور: `journalctl -u titan-agent -n 50` |
+| پنل باز نمی‌شود | روی سرور ایران: `systemctl status titan-panel`. تانل‌ها بدون پنل هم کار می‌کنند. |
+| بقیه | `sudo titan diagnose` گلوگاه را پیدا می‌کند و چیزی را تغییر نمی‌دهد. |
+
+## کمک به تست
+
+نتیجه را، خوب یا بد، در [Issues](https://github.com/AbolfazlMollazadeh/titan/issues/new/choose) بنویسید: پروتکل، سیستم‌عامل دو سرور، سرعت و پکت‌لاست. **قبل از فرستادن، آی‌پی واقعی، توکن و رمز را پاک کنید.**
+
+## محدودیت‌های مهم
+
+* VIP، TITAN UDP و Raw TCP فقط بین دو سرور TITAN کار می‌کنند.
+* ترافیک رمز می‌شود ولی **پنهان نمی‌شود**؛ ادعایی دربارهٔ شناسایی‌نشدن وجود ندارد.
+* IPIP، GRE و ICMP رمزنگاری ندارند؛ فقط برای ترافیکی که خودش رمز شده است.
+* بررسی امنیتی مستقل انجام نشده و فایل‌ها چک‌سام دارند، نه امضا.
+
+فهرست کامل: [docs/LIMITATIONS.md](docs/LIMITATIONS.md) (انگلیسی)
+
+</div>
+
+---
+
+<a id="en"></a>
+
+# English
+
+## What it does
+
+TITAN carries the ports of a server in Iran through a tunnel to a foreign server. One Iran server has the web panel; all other servers, foreign or in Iran, run a lightweight node and are controlled from that panel. Everything can be done from the command line, too.
+
+* **Fallback:** if the main protocol is cut off or loses too many packets, new users go over the next one by themselves, for example TCP, then HEKATON, then WS.
+* **Error correction:** TITAN UDP and VIP rebuild part of the lost packets without sending them again.
+* **Balancer:** one port over several tunnels, by quality, loss or speed.
+* **Real tests in the panel:** compare the protocols between your own two servers, test the speed, find the bottleneck.
+* **Updates with a way back:** if a new version does not start, the old one is put back by itself.
+
+## Protocols
+
+| Category | Protocols | Runs in | Encrypted |
+|---|---|---|---|
+| **Reverse**: the foreign server calls Iran | TCP, WS, HEKATON | TITAN | Yes, mutual TLS 1.3 |
+| **Direct**: both servers reach each other | TITAN UDP, Raw TCP | TITAN | Yes, Noise and AES-256-GCM |
+| | ESP | Linux kernel | Yes, IPsec with AES-256-GCM |
+| | IPIP, GRE, ICMP | kernel, kernel, TITAN | **No** |
+| **VIP**: one engine, six packet profiles | UDP, TCP, ICMP, GRE, IPIP, Bare IP | TITAN | Yes, cipher of your choice; can be switched off |
+
+**Where to start?** With **HEKATON** in the category Reverse. If it does not connect or is slow, compare the protocols between your two servers on the page **Tests**.
+
+## Requirements
+
+* Two Linux servers with systemd and glibc 2.31 or later (such as Ubuntu 20.04 and newer), root access
+* AMD64 or ARM64 (`uname -m`: `x86_64` = amd64, `aarch64` = arm64)
+* The panel port and the tunnel port open in the firewall. TITAN never changes it.
+
+## Install
+
+**1. On the Iran server**
+
+```bash
+V=0.1.6; A=amd64        # ARM: A=arm64
+curl -fLO "https://github.com/AbolfazlMollazadeh/titan/releases/download/v$V/TITAN-v$V-linux-$A.tar.gz"
+curl -fLO "https://github.com/AbolfazlMollazadeh/titan/releases/download/v$V/TITAN-v$V-linux-$A.tar.gz.sha256"
+sha256sum -c "TITAN-v$V-linux-$A.tar.gz.sha256" && tar xzf "TITAN-v$V-linux-$A.tar.gz"
+cd "TITAN-v$V-linux-$A" && sudo ./install.sh iran
+```
+
+If the server cannot reach GitHub, get both files from the [download page](https://github.com/AbolfazlMollazadeh/titan/releases/latest) elsewhere, copy them to the server and go on from the `sha256sum` line. The installer itself downloads nothing.
+
+At the end it shows the address of the panel. **Save the password; it is not shown again.** The browser warns about the self-signed certificate; compare its fingerprint once with the one the installer shows.
+
+**2. On the foreign server**
+
+In the panel: **Nodes > Add node**. Enter a name, copy the command and run it on that server. It works once, for 30 minutes, and gets the program from your own panel, not from GitHub.
+
+**3. Make a tunnel**
+
+In the panel: **New tunnel**, then category, protocol, the two servers and the ports. The panel sets up both sides. **Fallback** can be switched on in the step with the ports.
+
+<table><tr>
+<td><img src="docs/images/vip.png" alt="New VIP tunnel" width="620"></td>
+<td><img src="docs/images/phone.png" alt="The panel on a phone" width="200"></td>
+</tr></table>
+
+**Without a panel:** `sudo ./install.sh standalone` on both servers, then `sudo titan` for the menu, or:
+
+```bash
+sudo titan create --transport hekaton --role iran --port 7000 --forward 443                     # prints a pairing token
+sudo titan create --transport hekaton --role foreign --server IRAN-IP --port 7000 --token -     # on the other server; paste the token
+```
+
+The token works once, for 24 hours. Treat it like a password. The foreign server only accepts target ports it was told to allow: the token carries the ports of that moment.
+
+## Fallback
+
+* For an existing tunnel: menu with the three dots, **Add fallback**. Up to four protocols in the order you like.
+* In the lab a cut was noticed after 5 to 9 seconds, loss above the limit (5 % unless changed) usually after 7 to 24.
+* New users go back when the main protocol was good for about a minute.
+* Open TCP connections are not moved; the program must connect again.
+
+## Update, way back, removal
+
+Put the new archive next to its `.sha256` file. The Iran server first, then the nodes. A backup holds private keys: keep it to yourself.
+
+```bash
+sudo titan backup /root/titan-backup.tar.gz
+sudo titan update TITAN-v0.1.6-linux-amd64.tar.gz
+sudo titan node update 'NODE NAME'      # prints the command for that node
+sudo titan update --rollback            # back to the version before
+sudo titan uninstall                    # asks first
+```
+
+Details: [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md)
+
+## Something does not work
+
+| Sign | What to do |
+|---|---|
+| The tunnel stays in Connecting or Waiting | Open the tunnel port in the firewall of **both servers** and of the provider (HEKATON: TCP and UDP). GRE, IPIP, ICMP and most VIP profiles need the IP protocol itself, not just a port. |
+| Connected but slow | **What limits real users** on the page of the tunnel; then compare the protocols in Tests. |
+| A node is offline | On that server: `journalctl -u titan-agent -n 50` |
+| The panel does not open | On the Iran server: `systemctl status titan-panel`. Tunnels work without the panel. |
+| Anything else | `sudo titan diagnose` looks for the bottleneck and changes nothing. |
+
+## Help testing
+
+Tell the result, good or bad, in [Issues](https://github.com/AbolfazlMollazadeh/titan/issues/new/choose): protocol, system of both servers, speed and loss. **Remove real addresses, tokens and passwords first.**
+
+## Important limits
+
+* VIP, TITAN UDP and Raw TCP work between two TITAN servers only.
+* Traffic is encrypted, **not hidden**; no claim is made that it cannot be recognised.
+* IPIP, GRE and ICMP are not encrypted; use them only for traffic that already is.
+* No external security audit; archives have checksums, no signatures.
+
+The full list: [docs/LIMITATIONS.md](docs/LIMITATIONS.md)
+
+## Documents
+
+| | |
+|---|---|
+| [INSTALL](docs/INSTALL.md) · [UPGRADE](docs/UPGRADE.md) · [ROLLBACK](docs/ROLLBACK.md) | installation, upgrade, way back, backup, removal |
+| [PANEL](docs/PANEL.md) · [CLI](docs/CLI.md) | web panel; command line and menu |
+| [VIP](docs/VIP.md) · [HEKATON](docs/HEKATON.md) · [MODES](docs/MODES.md) | the protocols and their settings |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) · [SECURITY](docs/SECURITY.md) | how it works, how it is protected |
+| [TEST-RESULTS](docs/TEST-RESULTS.md) · [PERFORMANCE](docs/PERFORMANCE-REPORT.md) | what was tested and measured, and what was not |
+| [BUILD](docs/BUILD.md) · [CHANGELOG](CHANGELOG.md) | building from source, changes |
+
+## License
+
+[AGPL-3.0-only](LICENSE). Parts of others: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

@@ -1,0 +1,49 @@
+[Unit]
+Description=TITAN TUNNEL engine
+Documentation=file:/usr/local/share/doc/titan/README.md
+After=network-online.target nftables.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=20
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/local/bin/titan engine
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillMode=mixed
+RuntimeDirectory=titan
+RuntimeDirectoryMode=0700
+ConfigurationDirectory=titan
+ConfigurationDirectoryMode=0700
+UMask=0077
+LimitNOFILE=1048576
+LimitCORE=0
+OOMScoreAdjust=-500
+
+# NET_ADMIN: interfaces, routes, nftables. NET_RAW: health probes, ICMP, EoIP.
+# NET_BIND_SERVICE: forwarded ports below 1024.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+
+[Install]
+WantedBy=multi-user.target

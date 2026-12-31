@@ -1,0 +1,25 @@
+# Loads the optional HEKATON accelerator at boot. Installed but NOT enabled:
+#   titan accel enable | disable
+# It adds one TCP congestion control named "hekaton" to the running kernel. Only
+# sockets that ask for it by name use it; no kernel setting or default is changed.
+[Unit]
+Description=TITAN TUNNEL: optional HEKATON accelerator
+Before=titan.service
+ConditionPathExists=/sys/kernel/btf/vmlinux
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/titan/titan-accel load
+ExecStop=/usr/local/lib/titan/titan-accel unload
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_SYS_ADMIN CAP_SYS_RESOURCE
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

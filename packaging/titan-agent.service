@@ -1,0 +1,54 @@
+# The management end of a foreign node. It calls the web panel and has no listener.
+# do not notice when this service stops, restarts or fails.
+[Unit]
+Description=TITAN TUNNEL node agent
+After=network-online.target titan.service
+Requires=titan.service
+Wants=network-online.target
+ConditionPathExists=/etc/titan/node.toml
+StartLimitIntervalSec=300
+StartLimitBurst=20
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/titan-agent run
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+ConfigurationDirectory=titan
+ConfigurationDirectoryMode=0700
+UMask=0077
+# Memory of a password check or a large answer goes back to the system at once (glibc).
+Environment=MALLOC_MMAP_THRESHOLD_=131072 MALLOC_ARENA_MAX=2
+LimitNOFILE=8192
+LimitCORE=0
+# Never in the way of the tunnels.
+Nice=5
+MemoryMax=64M
+TasksMax=16
+
+# Root only to read the private files and to reach the engine; it has no root powers.
+CapabilityBoundingSet=
+ReadWritePaths=/run/titan
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

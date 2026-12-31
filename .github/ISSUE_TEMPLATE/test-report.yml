@@ -1,0 +1,26 @@
+name: Test report / گزارش تست
+description: What worked, what did not / چه چیزی کار کرد و چه چیزی نه
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Remove real server addresses, tokens and passwords first.** This page is public.
+        **اول آی‌پی واقعی سرورها، توکن و رمز را پاک کنید.** این صفحه برای همه دیده می‌شود.
+  - type: input
+    id: version
+    attributes: {label: "Version / نسخه", description: "titan version", placeholder: "0.1.6"}
+    validations: {required: true}
+  - type: input
+    id: system
+    attributes: {label: "Both servers: system and CPU / سیستم‌عامل و پردازنده دو سرور", placeholder: "Ubuntu 24.04 amd64, Debian 12 arm64"}
+  - type: input
+    id: protocol
+    attributes: {label: "Protocol / پروتکل", placeholder: "HEKATON, VIP UDP, ..."}
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes: {label: "What happened, and what did you expect? / چه شد و چه انتظاری داشتید؟"}
+    validations: {required: true}
+  - type: textarea
+    id: log
+    attributes: {label: "Log / لاگ", description: "journalctl -u titan -n 50 --no-pager", render: text}
