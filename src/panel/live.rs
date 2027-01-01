@@ -204,6 +204,12 @@ impl Watcher {
             })?
             .into_iter()
             .collect();
+        let origins: HashMap<String, String> = db
+            .all("SELECT substr(key, 8), value FROM settings WHERE key LIKE 'origin:%'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .into_iter()
+            .collect();
         let replaced: HashMap<String, String> = db
             .all("SELECT substr(key, 10), value FROM settings WHERE key LIKE 'migrated:%'", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -314,6 +320,11 @@ impl Watcher {
                         "INSERT INTO links(tunnel, node) VALUES(?1, ?2) ON CONFLICT(tunnel) DO UPDATE SET node = ?2",
                         params![name, id],
                     )?;
+                    // Recognised only now, and the panel records its own at creation:
+                    // this pair was made outside it (CLI/menu).
+                    if !origins.contains_key(&name) {
+                        db.run("INSERT OR IGNORE INTO settings VALUES(?1, 'cli')", [format!("origin:{name}")])?;
+                    }
                 }
             }
             let node_id = far.as_ref().map(|f| f.0).or(link.map(|l| l.0));
@@ -383,6 +394,7 @@ impl Watcher {
                 "check": t["check"], "counters": c, "sampled": t["at"], "far_at": far.as_ref().map(|f| f.1["at"].clone()), "balancers": t["balancers"], "settings": t["settings"], "rules": rules, "targets": t["targets"],
                 "far": far.map(|(_, f)| json!({ "name": f["name"], "state": f["status"]["state"], "message": f["status"]["message"], "enabled": f["enabled"], "settings": f["settings"], "effective": f["effective"], "active": f["status"]["active"], "mtu": f["status"]["mtu"], "interface": f["interface"], "side": f["side"], "phase": f["phase"], "pool": f["pool"], "counters": f["counters"], "check": f["check"], "allow_ports": f["allow_ports"], "target_host": f["target_host"], "control": f["links"]["congestion_control"] })),
                 "sync": waiting, "fits": fits, "replaced": replaced.get(&name),
+                "origin": origin_of(&origins, &name, link.is_some()), "half_only": false,
             }));
         }
         // Balancers belong to one Iran server, like the tunnels in them.
@@ -510,7 +522,11 @@ impl Watcher {
             attention.insert(0, json!({ "level": "bad", "page": "logs", "text": e }));
         }
 
-        // Nodes, and halves of tunnels on them that nothing here belongs to.
+        // Nodes, and halves of tunnels on them that nothing here belongs to. Such a
+        // half (made by CLI/menu on that node, its peer elsewhere or not joined) is
+        // still a tunnel of the operator: it joins the list as a half-only row, so
+        // it can be edited, started, stopped and deleted from here like any other.
+        let mut halves: Vec<Value> = Vec::new();
         for n in &mut nodes {
             let id = n["id"].as_i64().unwrap_or(0);
             let online = n["online"] == true;
@@ -518,11 +534,21 @@ impl Watcher {
             let (mut rx, mut tx, mut active, mut orphans) = (0, 0, 0, Vec::new());
             for t in n["tunnels"].as_array().into_iter().flatten().filter(|t| t["temporary"] != true) {
                 let name = t["name"].as_str().unwrap_or_default();
-                rx += before.delta(format!("{name}/rx"), num(&t["counters"]["rx_bytes"]));
-                tx += before.delta(format!("{name}/tx"), num(&t["counters"]["tx_bytes"]));
+                let (drx, dtx) = (
+                    before.delta(format!("{name}/rx"), num(&t["counters"]["rx_bytes"])),
+                    before.delta(format!("{name}/tx"), num(&t["counters"]["tx_bytes"])),
+                );
+                rx += drx;
+                tx += dtx;
                 active += u32::from(t["status"]["state"] == "connected");
-                if t["role"] == "foreign" && error.is_null() && !far_known.iter().any(|(i, x)| *i == id && x == name) {
-                    orphans.push(json!({ "name": name, "transport": t["transport"], "state": t["status"]["state"], "direct": t["port"].is_null() }));
+                // Already shown: the Iran end of a tunnel above, or the far half of one.
+                let shown = (n["role"] == "iran" && t["role"] == "iran")
+                    || far_known.iter().any(|(i, x)| *i == id && x == name);
+                if !shown && error.is_null() {
+                    if t["role"] == "foreign" {
+                        orphans.push(json!({ "id": format!("{name}@{id}"), "name": name, "transport": t["transport"], "state": t["status"]["state"], "direct": t["port"].is_null() }));
+                    }
+                    halves.push(half_row(n, t, drx as f64 / secs, dtx as f64 / secs, &origins));
                 }
             }
             let scope = format!("node:{id}");
@@ -558,6 +584,7 @@ impl Watcher {
                 o.remove("tunnels");
             }
         }
+        out.extend(halves);
         let observation = current_observation(&db);
         let since: Option<u64> = db.one("SELECT since FROM totals WHERE scope = 'fleet'", [], |r| r.get(0))?;
         Ok(json!({
@@ -672,5 +699,88 @@ pub async fn run(app: Arc<App>) {
             () = tokio::time::sleep(wait) => {}
             () = app.poke.notified() => tokio::time::sleep(Duration::from_millis(150)).await,
         }
+    }
+}
+
+/// Who made a tunnel: recorded by the panel at creation (`origin:<key>`); a tunnel
+/// with a link from before that recording was the panel's, anything else came from
+/// the engines alone — CLI or menu — and is adopted as it is.
+fn origin_of(origins: &HashMap<String, String>, key: &str, linked: bool) -> String {
+    origins.get(key).cloned().unwrap_or_else(|| if linked { "panel" } else { "cli" }.into())
+}
+
+/// A tunnel half on a node whose other end is not part of a tunnel shown above:
+/// made there by CLI/menu, or its peer never joined this panel. The row carries the
+/// same fields as a whole tunnel, with `half_only` set and no far half, so the
+/// pages and the tunnel actions (edit/start/stop/delete on that node) work as-is.
+/// Its key is `name@node`, which the actions already read as "on that node".
+fn half_row(node: &Value, t: &Value, rx_rate: f64, tx_rate: f64, origins: &HashMap<String, String>) -> Value {
+    let (id, name) = (node["id"].as_i64().unwrap_or(0), t["name"].as_str().unwrap_or_default());
+    let key = format!("{name}@{id}");
+    let st = &t["status"];
+    let direct =
+        t["transport"].as_str().and_then(|x| x.parse().ok()).is_some_and(titan_core::config::Transport::is_direct);
+    json!({
+        "id": key, "name": name, "half_only": true,
+        "origin": origin_of(origins, &key, false),
+        "iran": { "id": id, "name": node["name"], "online": true },
+        "node": Value::Null, "far": Value::Null, "fits": [], "sync": false,
+        "direct": direct, "stale": Value::Null, "remote": t["remote"], "address": t["address"],
+        "peer_address": t["peer_address"], "role": t["role"], "transport": t["transport"],
+        "enabled": t["enabled"] == true, "state": st["state"], "since": st["since"],
+        "message": st["message"], "peer": st["peer"], "rtt": st["rtt_ms"], "jitter": st["jitter_ms"],
+        "loss": st["loss_percent"], "retrans": Value::Null, "mtu": st["mtu"],
+        "express": st["express"], "controller": st["controller"], "links": t["links"]["links"],
+        "control": t["links"]["congestion_control"], "rx_rate": rx_rate, "tx_rate": tx_rate,
+        "rx": num(&t["counters"]["rx_bytes"]), "tx": num(&t["counters"]["tx_bytes"]),
+        "tcp": t["counters"]["tcp_active"], "udp": t["counters"]["udp_active"],
+        "reconnects": t["counters"]["reconnects"], "disconnects": t["counters"]["disconnects"],
+        "auth_failures": t["counters"]["auth_failures"], "last_outage_ms": st["last_outage_ms"],
+        "paired": t["paired"], "pairing_expires": t["pairing_expires"], "port": t["port"],
+        "interface": t["interface"], "mode": t["mode"], "phase": t["phase"], "display": t["display"],
+        "method": t["method"], "legacy": t["legacy"], "encrypted": t["encrypted"],
+        "effective": t["effective"], "active": st["active"], "side": t["side"], "engine": t["engine"],
+        "pool": t["pool"], "check": t["check"], "counters": t["counters"], "sampled": t["at"],
+        "far_at": Value::Null, "balancers": t["balancers"], "settings": t["settings"],
+        "rules": t["rules"].as_array().cloned().unwrap_or_default(), "targets": t["targets"],
+        "allow_ports": t["allow_ports"], "replaced": Value::Null,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_is_recorded_or_inferred() {
+        let origins = HashMap::from([("a".to_string(), "panel".to_string()), ("b@2".to_string(), "cli".to_string())]);
+        assert_eq!(origin_of(&origins, "a", false), "panel");
+        assert_eq!(origin_of(&origins, "b@2", true), "cli");
+        // From before the recording: a linked tunnel was the panel's, an unlinked
+        // one came from the command line.
+        assert_eq!(origin_of(&origins, "old-panel", true), "panel");
+        assert_eq!(origin_of(&origins, "old-cli", false), "cli");
+    }
+
+    #[test]
+    fn a_cli_spoof_half_becomes_a_manageable_row() {
+        let node = json!({ "id": 3, "name": "Frankfurt", "role": "foreign" });
+        let t = json!({
+            "name": "sp1", "role": "foreign", "transport": "spoof", "enabled": true,
+            "status": { "state": "connected", "rtt_ms": 40.0 },
+            "counters": { "rx_bytes": 100, "tx_bytes": 200 },
+            "settings": [["spoof_method", "tcp"], ["spoof_ips", "203.0.113.9"],
+                         ["peer_spoof_ips", "198.51.100.1"], ["spoof_port", "443"]],
+            "address": "10.9.0.2/30", "peer_address": "10.9.0.1", "remote": "198.51.100.1",
+        });
+        let row = half_row(&node, &t, 1.5, 2.5, &HashMap::new());
+        assert_eq!(row["id"], "sp1@3");
+        assert_eq!((row["origin"].as_str(), row["half_only"].as_bool()), (Some("cli"), Some(true)));
+        assert_eq!(row["iran"]["name"], "Frankfurt");
+        assert!(row["node"].is_null() && row["far"].is_null());
+        // The spoof settings ride along, so the edit form shows and changes them.
+        assert_eq!(row["settings"][0], json!(["spoof_method", "tcp"]));
+        assert_eq!(row["settings"][1], json!(["spoof_ips", "203.0.113.9"]));
+        assert_eq!((row["rx_rate"].as_f64(), row["state"].as_str()), (Some(1.5), Some("connected")));
     }
 }

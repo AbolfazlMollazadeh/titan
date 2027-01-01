@@ -877,6 +877,9 @@ async fn measure(
 async fn tunnel(app: &Arc<App>, key: &str) -> Result<(End, String, End, String, Transport, Value)> {
     let s = app.snapshot();
     let t = s["tunnels"].as_array().and_then(|l| l.iter().find(|t| t["id"] == key)).ok_or("no such tunnel")?;
+    if t["half_only"] == true {
+        return Err("only one half of this tunnel is known to the panel; a test needs both ends, so join the other server or run it from the command line there".into());
+    }
     let (iran, name) = End::split(key);
     let (node, far) = match (t["node"]["id"].as_i64(), t["far"]["name"].as_str()) {
         (Some(n), Some(f)) => (n, f.to_string()),

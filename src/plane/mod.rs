@@ -53,6 +53,26 @@ impl Tuning {
             return Self::vip(o);
         }
         let cpus = std::thread::available_parallelism().map_or(1, usize::from).min(8) as u16;
+        if t == Transport::Spoof && o.mode != Profile::Gaming {
+            // Forged-source paths are lossy and per-packet work is ours alone:
+            // many workers, large socket buffers and large batches, as the
+            // fast crafted-packet tunnels do, instead of the general numbers.
+            return Self {
+                workers: if o.socks.is_some() {
+                    1
+                } else if o.workers == 0 {
+                    cpus
+                } else {
+                    o.workers
+                },
+                busy_poll_us: o.busy_poll_us,
+                buffer: 16 << 20,
+                send_buffer: 16 << 20,
+                batch: 256,
+                queue: 4000,
+                priority: 0,
+            };
+        }
         let (many, buffer, batch, queue, priority) = match o.mode {
             Profile::Throughput => (cpus, 8 << 20, 64, 1000, 0),
             Profile::Gaming => (1, 512 << 10, 1, 100, 6),
@@ -478,6 +498,25 @@ impl Plane {
         }
         if tuning.busy_poll_us > 0 && !busy {
             notes.push("the socket refused busy polling; TITAN's own loop does it".into());
+        }
+        // Asked-for buffers are not always given (net.core.rmem_max caps them
+        // without CAP_NET_ADMIN): say what the kernel really gave, as it
+        // reports twice the usable size.
+        let given = match &*wires[0] {
+            Wire::Udp { sock, .. } => sys::buffer_sizes(sock),
+            Wire::Raw(r) => sys::buffer_sizes(&r.sock),
+            Wire::Icmp { sock, .. } => sys::buffer_sizes(sock),
+            Wire::Tcp(_) => None,
+        };
+        if let Some((rcv, snd)) = given
+            && (i64::from(rcv) < i64::from(tuning.buffer) || i64::from(snd) < i64::from(tuning.send_buffer))
+        {
+            notes.push(format!(
+                "socket buffers are {} MiB receive / {} MiB send, not the {} MiB asked for (net.core.rmem_max/wmem_max)",
+                rcv / 2 / (1 << 20),
+                snd / 2 / (1 << 20),
+                tuning.buffer / (1 << 20)
+            ));
         }
         let (gso, gro) = match &*wires[0] {
             Wire::Udp { state, .. } => (state.max_gso_segments(), state.gro_segments()),

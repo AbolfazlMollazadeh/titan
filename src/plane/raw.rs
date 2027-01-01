@@ -148,13 +148,23 @@ pub struct Raw {
 
 /// Ones' complement sum of 16-bit words.
 fn sum(mut a: u64, b: &[u8]) -> u64 {
-    let mut c = b.chunks_exact(4);
+    // Eight bytes at a time; carries are folded by `fold`, so a plain u64
+    // accumulator cannot overflow for any packet that fits an IPv4 length.
+    let mut c = b.chunks_exact(8);
     for w in &mut c {
-        a += u64::from(u32::from_be_bytes([w[0], w[1], w[2], w[3]]));
+        let v = u64::from_be_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]);
+        a += (v >> 32) + (v & 0xffff_ffff);
     }
     let mut last = [0u8; 4];
-    last[..c.remainder().len()].copy_from_slice(c.remainder());
-    a + u64::from(u32::from_be_bytes(last))
+    let r = c.remainder();
+    last[..r.len().min(4)].copy_from_slice(&r[..r.len().min(4)]);
+    a += u64::from(u32::from_be_bytes(last));
+    if r.len() > 4 {
+        let mut tail = [0u8; 4];
+        tail[..r.len() - 4].copy_from_slice(&r[4..]);
+        a += u64::from(u32::from_be_bytes(tail));
+    }
+    a
 }
 fn fold(mut a: u64) -> u16 {
     while a >> 16 != 0 {
@@ -177,9 +187,12 @@ impl Shared {
             if remote.is_unspecified() {
                 return Err("Spoof needs the real address of the other server as its peer".into());
             }
+            let mut peers = o.peer_ips.clone();
+            peers.sort();
+            peers.dedup();
             Some(Spoof {
                 sources: o.source_ips.clone(),
-                peers: o.peer_ips.clone(),
+                peers,
                 source_port: if o.source_port == 0 { s.port } else { o.source_port },
                 remote,
                 ttl: s.ttl,
@@ -265,7 +278,12 @@ impl Shared {
                 let Some(sp) = &self.spoof else { return };
                 let IpAddr::V4(dst) = to.ip() else { return };
                 // One forged address per packet, in turn.
-                let src = sp.sources[sp.next.fetch_add(1, Relaxed) % sp.sources.len()];
+                let n = sp.next.fetch_add(1, Relaxed);
+                let src = sp.sources[if sp.sources.len().is_power_of_two() {
+                    n & (sp.sources.len() - 1)
+                } else {
+                    n % sp.sources.len()
+                }];
                 let total = p.len();
                 let body = total - 20;
                 p[0] = 0x45; // IPv4, no options
@@ -383,7 +401,7 @@ impl Shared {
         }
         let src = Ipv4Addr::from(<[u8; 4]>::try_from(&p[12..16]).ok()?);
         let dst = Ipv4Addr::from(<[u8; 4]>::try_from(&p[16..20]).ok()?);
-        if dst != self.local || !sp.peers.contains(&src) {
+        if dst != self.local || sp.peers.binary_search(&src).is_err() {
             return None;
         }
         let b = &p[ip..];
@@ -914,6 +932,30 @@ mod tests {
             let (who, body) = got.expect("the forged packet arrives");
             assert_eq!(body, [HELLO, 1, 2, 3]);
             assert_eq!(who.port(), 24660);
+        }
+    }
+    /// Per-packet cost of the forged header and its check, full-size packets.
+    /// Run with `cargo test --release -- --ignored spoof_head_speed --nocapture`.
+    #[test]
+    #[ignore = "prints numbers"]
+    fn spoof_head_speed() {
+        for method in [SpoofMethod::Udp, SpoofMethod::Tcp, SpoofMethod::Icmp] {
+            let (c, s) = (spoof_shape(true, method, method.protocol()), spoof_shape(false, method, method.protocol()));
+            let mut p = vec![0x5au8; method.front() + 16 + 1400 + 16];
+            p[method.front()] = DATA;
+            let to = SocketAddr::new(s.local.into(), s.tag);
+            let t = std::time::Instant::now();
+            let mut taken = 0usize;
+            for _ in 0..200_000 {
+                c.head(&mut p, to, 0);
+                taken += usize::from(s.strip(&p).is_some());
+            }
+            let secs = t.elapsed().as_secs_f64();
+            println!(
+                "{method:?}: {:.0} packets/s, {:.2} Gbit/s of inner packet (taken {taken})",
+                200_000.0 / secs,
+                200_000.0 * 1400.0 * 8.0 / secs / 1e9
+            );
         }
     }
     #[test]

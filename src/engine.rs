@@ -656,7 +656,24 @@ enum Request {
     },
 }
 
-fn build_direct(c: &Create) -> Result<(Direct, Value), String> {
+/// What existing tunnels already hold, so a new one takes the next free
+/// inner subnet, tunnel port and key instead of colliding with them.
+#[derive(Default)]
+struct Taken {
+    subnets: Vec<Cidr>,
+    ports: Vec<(bool, u16)>,
+    keys: Vec<(Transport, IpAddr, u32)>,
+}
+impl Taken {
+    fn subnet_free(&self, a: &Cidr) -> bool {
+        !self.subnets.iter().any(|x| x.overlaps(a)) && discover::check_conflicts("", *a, &[]).is_ok()
+    }
+    fn port_free(&self, udp: bool, port: u16) -> bool {
+        !self.ports.contains(&(udp, port))
+    }
+}
+
+fn build_direct(c: &Create, taken: &Taken) -> Result<(Direct, Value), String> {
     let waits = c.settings.iter().any(|(k, v)| k == "learn_peer" && v.trim() == "true");
     let any = std::net::Ipv4Addr::UNSPECIFIED.into();
     let remote = c.remote.or(waits.then_some(any)).ok_or("the peer IP address is required")?;
@@ -676,7 +693,20 @@ fn build_direct(c: &Create) -> Result<(Direct, Value), String> {
     };
     let local = c.local.unwrap_or(ep.local);
     let needs_id = c.transport.keyed() && !matches!(c.transport, Transport::Gre | Transport::Gre6);
-    let key = c.key.or(needs_id.then_some(1));
+    let mut key = c.key.or(needs_id.then_some(1));
+    if c.key.is_none()
+        && let Some(k) = key
+    {
+        // A second tunnel to the same server needs its own number.
+        let mut n = k;
+        while taken.keys.contains(&(c.transport, remote, n)) {
+            n = n.wrapping_add(1).max(1);
+            if n == k {
+                break;
+            }
+        }
+        key = Some(n);
+    }
     let given = c.token.as_ref().filter(|_| c.transport.paired() && c.transport != Transport::Wireguard);
     let given = given.and_then(|t| pki::WgToken::decode(&t.0, false).ok()).and_then(|t| t.inner);
     let (address, peer_address) = match (c.address, c.peer_address) {
@@ -688,16 +718,29 @@ fn build_direct(c: &Create) -> Result<(Direct, Value), String> {
         (None, None) if c.transport.is_vip() => {
             // The first of these networks that this server does not use.
             let all = (0..64).map(|i| discover::allocate_vip(c.role, i));
-            let free = |n: &(Cidr, IpAddr)| discover::check_conflicts("", n.0, &[]).is_ok();
+            let free = |n: &(Cidr, IpAddr)| taken.subnet_free(&n.0);
             all.into_iter().find(free).ok_or("no free address range for the inside of the tunnel")?
         }
-        (None, None) => discover::allocate(c.transport, c.role, local, remote, key),
+        (None, None) => {
+            // The deterministic subnet of this pair may already belong to an
+            // earlier tunnel between the same servers; walk to the next free
+            // one. The chosen addresses travel in the pairing code/token, so
+            // the other end uses exactly these.
+            discover::allocate_free(c.transport, c.role, local, remote, key, |a| taken.subnet_free(a))
+                .ok_or("no free address range for the inside of the tunnel")?
+        }
         _ => return Err("address and peer address must be given together".into()),
     };
     let mut token = None;
     let wireguard = match (c.transport, c.role) {
         (t, Role::Iran) if t.paired() => {
-            let port = c.port.or(c.transport.usual_port()).ok_or("the tunnel port is required")?;
+            let mut port = c.port.or(c.transport.usual_port()).ok_or("the tunnel port is required")?;
+            if c.port.is_none() {
+                let udp = t.holds(true);
+                while !taken.port_free(udp, port) {
+                    port = port.checked_add(1).ok_or("no free tunnel port")?;
+                }
+            }
             let ((own, own_public), (theirs, their_public)) = (pki::wg_keys()?, pki::wg_keys()?);
             let mut psk = [0; 32];
             pki::random(&mut psk);
@@ -1097,7 +1140,24 @@ impl Engine {
         }
         let temporary = c.temporary.map(|s| std::time::Instant::now() + Duration::from_secs(s));
         let mut info = if c.transport.is_direct() {
-            let (d, i) = build_direct(&c)?;
+            let mut taken = Taken::default();
+            for e in m.values() {
+                let o = e.sh.config();
+                if let Some(d) = &o.direct {
+                    taken.subnets.push(d.address);
+                    if let Some(k) = d.key {
+                        taken.keys.push((o.transport, d.remote, k));
+                    }
+                }
+                taken.ports.extend(Self::used(&o));
+            }
+            for (_, _, o) in self.reserved().iter() {
+                if let Some(d) = &o.direct {
+                    taken.subnets.push(d.address);
+                }
+                taken.ports.extend(Self::used(o));
+            }
+            let (d, i) = build_direct(&c, &taken)?;
             t.direct = Some(d);
             if let Some(p) = &c.mode {
                 t.apply("mode", p)?;

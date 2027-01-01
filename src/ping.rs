@@ -6,18 +6,21 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 use tokio::io::unix::AsyncFd;
 
-/// Internet checksum (RFC 1071).
+/// Internet checksum (RFC 1071). Eight bytes at a time: this runs over whole
+/// packets when large ones are cut and joined (see `plane::offload`).
 pub fn checksum(data: &[u8]) -> u16 {
     let mut sum = 0u64;
-    let mut words = data.chunks_exact(4);
+    let mut words = data.chunks_exact(8);
     for w in &mut words {
-        sum += u64::from(u32::from_ne_bytes([w[0], w[1], w[2], w[3]]));
+        let v = u64::from_ne_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]);
+        sum += (v >> 32) + (v & 0xffff_ffff);
     }
     let rest = words.remainder();
     if !rest.is_empty() {
-        let mut last = [0u8; 4];
+        let mut last = [0u8; 8];
         last[..rest.len()].copy_from_slice(rest);
-        sum += u64::from(u32::from_ne_bytes(last));
+        let v = u64::from_ne_bytes(last);
+        sum += (v >> 32) + (v & 0xffff_ffff);
     }
     while sum >> 16 != 0 {
         sum = (sum & 0xffff) + (sum >> 16);
@@ -191,7 +194,7 @@ mod tests {
     use super::*;
     #[test]
     fn checksum_verifies_to_zero() {
-        for len in [8usize, 9, 10, 11, 64, 1473] {
+        for len in [8usize, 9, 10, 11, 12, 13, 15, 16, 17, 64, 1473, 65535] {
             let mut p: Vec<u8> = (0..len).map(|i| (i * 7 + 3) as u8).collect();
             p[2] = 0;
             p[3] = 0;

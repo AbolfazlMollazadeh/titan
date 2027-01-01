@@ -710,6 +710,8 @@ pub fn remember(app: &App, key: &str, node: i64) -> Result<()> {
     )?;
     // A tunnel of this name that is gone may have had a half of another name.
     app.db().run("DELETE FROM settings WHERE key = ?1", [super::relink::far_key(key)])?;
+    // Made here: the list tells panel tunnels from CLI/menu ones by this.
+    app.db().set_setting(&format!("origin:{key}"), "panel")?;
     Ok(())
 }
 

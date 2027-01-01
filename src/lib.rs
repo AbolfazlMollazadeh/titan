@@ -25,6 +25,7 @@ pub mod probe;
 pub mod reverse;
 pub mod rules;
 pub mod sockdiag;
+pub mod spoofcheck;
 pub mod status;
 pub mod sys;
 pub mod system;

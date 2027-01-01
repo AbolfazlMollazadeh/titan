@@ -68,6 +68,9 @@ fn save(app: &App, key: &str, node: i64, far: &str) -> Result<()> {
         "INSERT INTO links(tunnel, node) VALUES(?1, ?2) ON CONFLICT(tunnel) DO UPDATE SET node = ?2, sync = 0",
         params![key, node],
     )?;
+    // Linked only now: it was made outside the panel (CLI/menu), which records
+    // its own tunnels at creation.
+    db.run("INSERT OR IGNORE INTO settings VALUES(?1, 'cli')", [format!("origin:{key}")])?;
     if far == End::split(key).1 {
         db.run("DELETE FROM settings WHERE key = ?1", [far_key(key)])?;
     } else {

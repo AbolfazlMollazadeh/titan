@@ -26,12 +26,16 @@ const STEP: Duration = Duration::from_millis(100);
 const CONTROLLERS: [&str; 2] = ["hekaton", "bbr"];
 
 /// Largest and first receive window. Small servers get less: the largest is 1/32 of
-/// the memory, which 512 MB machines turn into 16 MB.
+/// the memory, which 512 MB machines turn into 16 MB. The first window is what a
+/// link may have under way before the reader has proven a rate: at 2 MB a path
+/// of 150 ms stops near 100 Mbit/s however fast the line is, so it starts at a
+/// quarter of the largest (8 MB at most) and `count` still trims it to what
+/// really arrives.
 fn limits() -> (i32, i32) {
     static L: OnceLock<(i32, i32)> = OnceLock::new();
     *L.get_or_init(|| {
         let max = (sys::memory() / 32).clamp(4 << 20, 48 << 20) as i32;
-        (max, (max / 8).min(2 << 20))
+        (max, (max / 4).min(8 << 20))
     })
 }
 

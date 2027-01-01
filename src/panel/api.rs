@@ -342,6 +342,10 @@ pub async fn tunnel(app: &Arc<App>, key: &str, what: &str, data: Value) -> Answe
             let db = app.db();
             db.run("DELETE FROM links WHERE tunnel = ?1", [key])?;
             db.run(
+                "DELETE FROM settings WHERE key IN (?1, ?2)",
+                params![format!("origin:{key}"), format!("far:{key}")],
+            )?;
+            db.run(
                 "DELETE FROM totals WHERE scope = ?1 OR scope LIKE ?2",
                 params![format!("tunnel:{key}"), format!("rule:{key}:%")],
             )?;
@@ -368,7 +372,7 @@ pub async fn tunnel(app: &Arc<App>, key: &str, what: &str, data: Value) -> Answe
             for (k, v) in &c.here {
                 if (matches!(
                     k.as_str(),
-                    "port" | "key" | "engine" | "error_correction" | "spoof_method" | "proto_override"
+                    "port" | "key" | "engine" | "error_correction" | "spoof_method" | "proto_override" | "spoof_port"
                 ) || Vip::SHARED.contains(&k.as_str()))
                     && !node_changes.iter().any(|(x, _)| x == k)
                 {
@@ -383,6 +387,17 @@ pub async fn tunnel(app: &Arc<App>, key: &str, what: &str, data: Value) -> Answe
             if !node_changes.is_empty() && far.is_none() && !c.node.is_empty() {
                 return Err("the node is offline; its half cannot be changed now".into());
             }
+            // A setting both ends share (spoof shape, port, key, ...) changed on
+            // one end alone breaks the tunnel. If the far half is known but cannot
+            // be reached, refuse; if it is not known to the panel at all (a CLI
+            // pair whose other server never joined), change this end and say so.
+            let shared_alone = far.is_none() && node_changes.len() > c.node.len();
+            if shared_alone && node.is_some() {
+                return Err(
+                    "the foreign server is offline; a setting both ends share cannot be changed on one end alone"
+                        .into(),
+                );
+            }
             let old: Vec<(String, String)> =
                 c.here.iter().filter_map(|(k, _)| Some((k.clone(), setting(&t, k)?))).collect();
             if !c.here.is_empty() {
@@ -395,7 +410,9 @@ pub async fn tunnel(app: &Arc<App>, key: &str, what: &str, data: Value) -> Answe
                 let note = if back { "was set back" } else { "could not be set back" };
                 return Err(format!("the node refused: {e}; the half on {here} {note}").into());
             }
-            done(json!({}))
+            done(
+                json!({ "note": shared_alone.then_some("changed on this server only; the other end is not known to the panel, so set it there too") }),
+            )
         }
         _ => Err(missing()),
     }

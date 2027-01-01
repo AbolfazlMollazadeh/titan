@@ -13,14 +13,86 @@ yes()   { local a; ask "$1 (y/N)" a; [[ ${a,,} == y || ${a,,} == yes ]]; }
 pause() { local _; read -r -p "  ${D}Press Enter${Z}" _ || exit 0; }
 show()  { "$T" "$@" 2>&1 | sed 's/^/  /'; return "${PIPESTATUS[0]}"; }
 dot()   { printf '  %s●%s %s\n' "$1" "$Z" "$2"; }
-# choose LABEL... ; the answer is in $c
+# A tidy section header: title, then a thin rule under it.
+section() { printf '\n  %s%s%s\n  %s%s%s\n' "$B" "$1" "$Z" "$D" '----------------------------------------' "$Z"; }
+# One aligned summary row: label padded, value after it.
+row()   { printf '    %-22s %s\n' "$1" "$2"; }
+# choose LABEL... ; the answer is in $c. In submenus 0 is Back.
 choose() {
   local x i=0; echo
   for x in "$@"; do i=$((i + 1)); printf '  %d. %s\n' $i "$x"; done; printf '  0. %s\n\n' "${ZLABEL:-Exit}"
   while :; do
-    ask 'Select' c; [[ $c =~ ^[0-9]$ ]] && ((c <= $#)) && return
+    ask 'Select' c; [[ -z $c && -n ${CHOOSE_ENTER:-} ]] && { c=1; return; }
+    [[ $c =~ ^[0-9]$ ]] && ((c <= $#)) && return
     printf '  %sEnter a number between 0 and %d.%s\n' "$R" $# "$Z"
   done
+}
+# The main menu: 0 is always the connection test, then LABEL... from 1,
+# and Exit is the last number. The answer is in $c; 0 never exits here.
+choose_main() {
+  local x i=0 n=$(($# + 1)); echo
+  printf '  0. %s\n' 'Connection test: what works between the two servers?'
+  echo
+  for x in "$@"; do i=$((i + 1)); printf '  %d. %s\n' $i "$x"; done
+  printf '  %s%s%s\n' "$D" '----------------------------------------' "$Z"
+  printf '  %d. %s\n\n' $n 'Exit'
+  while :; do
+    ask 'Select' c
+    [[ $c =~ ^[0-9]$ ]] && ((c <= n)) && return
+    printf '  %sEnter a number between 0 and %d.%s\n' "$R" $n "$Z"
+  done
+}
+
+# --- small validators: a typo is asked again, never a dead end
+is_ipv4() { local a b c d; IFS=. read -r a b c d <<<"$1"; [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && ((a<256 && b<256 && c<256 && d<256)) && [[ $1 != 0.* && $1 != 127.* && $1 != 255.255.255.255 ]]; }
+is_ip() { is_ipv4 "$1" || [[ $1 == *:* ]]; }
+# ask_ip PROMPT VAR [allow-empty]
+ask_ip() { local v; while :; do ask "$1" v; v=${v//[[:space:]]/}
+  [[ -z $v && -n ${3:-} ]] && { printf -v "$2" ''; return 1; }
+  is_ip "$v" && { printf -v "$2" '%s' "$v"; return 0; }
+  printf '  %sThat is not an IP address. Try again (0 = back).%s\n' "$R" "$Z"; [[ $v == 0 ]] && return 1; done; }
+# ask_ips PROMPT VAR: one or more IPv4, comma separated
+ask_ips() { local v x ok; while :; do ask "$1" v; v=${v//[[:space:]]/}; [[ $v == 0 ]] && return 1
+  ok=1; [[ -n $v ]] || ok=0; local IFS=,; for x in $v; do is_ipv4 "$x" || ok=0; done; unset IFS
+  ((ok)) && { printf -v "$2" '%s' "$v"; return 0; }
+  printf '  %sGive IPv4 addresses like 198.51.100.1 or 198.51.100.1,198.51.100.2 (0 = back).%s\n' "$R" "$Z"; done; }
+# ask_ports VAR: Enter = 443
+ask_ports() { local v x ok; while :; do ask 'Forwarded ports (Enter = 443), e.g. 443, 8080=80 or 5000-5010/udp' v; v=${v//[[:space:]]/}; v=${v:-443}
+  [[ $v == 0 ]] && return 1
+  ok=1; [[ $v =~ ^[0-9]+(-[0-9]+)?(=[0-9]+(-[0-9]+)?)?(/(tcp|udp|both))?(,[0-9]+(-[0-9]+)?(=[0-9]+(-[0-9]+)?)?(/(tcp|udp|both))?)*$ ]] || ok=0
+  if ((ok)); then local IFS=',=-/'; for x in $v; do [[ $x =~ ^[0-9]+$ ]] && ((10#$x < 1 || 10#$x > 65535)) && ok=0; done; unset IFS; fi
+  ((ok)) && { printf -v "$1" '%s' "$v"; return 0; }
+  printf '  %sPorts look like 443 or 443,2053 or 8080=80, each 1-65535 (0 = back).%s\n' "$R" "$Z"; done; }
+# ask_tunnel_port DEFAULT VAR: the port between the two servers, as in the panel.
+# Enter = the panel default (a free one is found if it is taken); 0 = back.
+ask_tunnel_port() { local v; while :; do ask "Tunnel port (Enter = $1)" v; v=${v//[[:space:]]/}; v=${v:-$1}
+  [[ $v == 0 ]] && return 1
+  [[ $v =~ ^[0-9]+$ ]] && ((10#$v >= 1 && 10#$v <= 65535)) && { printf -v "$2" '%s' "$((10#$v))"; return 0; }
+  printf '  %sA tunnel port is a number 1-65535 (0 = back).%s\n' "$R" "$Z"; done; }
+# The mode/profile choice of the web panel, same names, order and default (Enter = first).
+# ask_mode KIND VAR LABELVAR: reverse = Mode, vip = Made for, direct/spoof = Profile.
+ask_mode() {
+  local -a ids=() labels=() CHOOSE_ENTER=1 ZLABEL=Back
+  case $1 in
+    reverse) echo; echo "  ${B}Mode${Z} ${D}- how much this tunnel may spend. It can be changed later.${Z}"
+      ids=(normal strong max)
+      labels=('Normal      - one link per user connection, lightest (default)' \
+              'Strong      - up to 4 links at once, more bandwidth on lossy paths' \
+              'Very strong - up to 8 links per transfer, the most bandwidth and overhead');;
+    vip) echo; echo "  ${B}Made for what?${Z} ${D}- the servers fill in the rest.${Z}"
+      ids=(balanced fast latency resource)
+      labels=('Everyday    - speed and delay in balance, right for most (default)' \
+              'Full power  - downloads first, uses all the server has' \
+              'Quick       - games and calls, every packet leaves at once' \
+              'Light       - for small servers, one worker, little memory');;
+    *) echo; echo "  ${B}Profile${Z} ${D}- what the tunnel is tuned for.${Z}"
+      ids=(throughput gaming throughput-gaming)
+      labels=('Throughput        - large buffers, a worker for every CPU, the usual choice (default)' \
+              'Gaming            - one worker, no batching, lowest delay, less bandwidth' \
+              'Throughput-Gaming - a worker for every CPU, shorter queues, downloads and games');;
+  esac
+  choose "${labels[@]}"; [[ $c -ge 1 ]] || return 1
+  printf -v "$2" '%s' "${ids[c-1]}"; local _l=${labels[c-1]%% -*}; printf -v "$3" '%s' "${_l%"${_l##*[! ]}"}"
 }
 update() {
   local d; d=$(mktemp -d)
@@ -43,7 +115,7 @@ code_of() { local x="1|$1"; printf '%s|%s' "$x" "$(printf '%s' "$x" | cksum | cu
 
 # IRAN server: three or four questions, then a code for the foreign server.
 make_tunnel() {
-  local tr=${1:-} port='' fwd remote=${2:-} s1='' s2='' ip out name tok kind=direct ZLABEL=Back
+  local tr=${1:-} port='' fwd remote=${2:-} s1='' s2='' ip out name tok kind=direct method='' mode='' modelabel='' ZLABEL=Back
   echo; echo "  ${B}IRAN server${Z} ${D}- you get a code at the end; paste it on the foreign server.${Z}"
   [[ -n $tr ]] || choose 'Direct   - ESP, TITAN UDP, Raw TCP, ICMP, GRE, IPIP' \
          'Reverse  - TCP, WS, HEKATON (the foreign server calls Iran)' \
@@ -51,7 +123,10 @@ make_tunnel() {
          'Spoof    - forged source address'
   local -a ids=() labels=() a=()
   # From the connection test: the method is known already.
-  if [[ -n $tr ]]; then [[ $tr != reverse.* ]] || kind=reverse; c=; fi
+  if [[ -n $tr ]]; then
+    case $tr in reverse.*) kind=reverse;; vip.*) kind=vip;; ip.spoof) kind=spoof;; esac
+    c=
+  fi
   case $c in
     0) return;;
     1) ids=(ip.esp ip.udp ip.rawtcp ip.icmp ip.gre ip.ipip)
@@ -60,39 +135,92 @@ make_tunnel() {
                'GRE       - not encrypted' 'IPIP      - not encrypted');;
     2) ids=(reverse.tcp reverse.ws reverse.hekaton) kind=reverse
        labels=('TCP       - TLS links' 'WS        - WebSocket inside TLS' 'HEKATON   - for long, lossy lines');;
-    3) ids=(vip.icmp vip.gre vip.tcp vip.udp vip.ipip vip.bip)
+    3) ids=(vip.icmp vip.gre vip.tcp vip.udp vip.ipip vip.bip) kind=vip
        labels=('ICMP      - inside ping, needs no open port' 'GRE       - needs no open port' 'TCP       - one TCP port' \
                'UDP       - one UDP port' 'IPIP      - smallest header' 'Bare IP   - needs its protocol let through');;
-    4) tr=ip.spoof kind=spoof;;
+    4) tr=ip.spoof kind=spoof
+       echo; echo "  ${B}Spoof${Z} ${D}- pick the packet shape. UDP is the default; try another if the line drops it.${Z}"
+       choose 'UDP    - the default, start here' 'TCP    - looks like a connection' 'ICMP   - looks like ping' \
+              'IPIP   - IP inside IP, smallest header' 'GRE    - GRE header' 'ESP    - looks like IPsec'
+       [[ $c -ge 1 ]] || return
+       method=(udp tcp icmp ipip gre esp); method=${method[c-1]};;
   esac
   if [[ -z $tr ]]; then choose "${labels[@]}"; [[ $c -ge 1 ]] || return; tr=${ids[c-1]}; fi
+  # Spoof from the connection test still needs its shape.
+  if [[ $kind == spoof && -z $method ]]; then
+    echo; echo "  ${B}Spoof${Z} ${D}- pick the packet shape. UDP is the default; try another if the line drops it.${Z}"
+    choose 'UDP    - the default, start here' 'TCP    - looks like a connection' 'ICMP   - looks like ping' \
+           'IPIP   - IP inside IP, smallest header' 'GRE    - GRE header' 'ESP    - looks like IPsec'
+    [[ $c -ge 1 ]] || return
+    method=(udp tcp icmp ipip gre esp); method=${method[c-1]}
+  fi
   a=(create --json --transport "$tr" --role iran)
-  if [[ $kind == reverse ]]; then
-    ask 'Tunnel port (Enter = 7000)' port; port=${port:-7000}; a+=(--port "$port")
-  else
-    [[ -n $remote ]] || ask 'IP of the FOREIGN server' remote
-    [[ -n $remote ]] || { echo "  ${R}Nothing was made: the IP is missing.${Z}"; return; }
+  # The same questions as the web panel, in its order: mode/profile, the tunnel
+  # port between the servers, then the forwarded ports for users.
+  ask_mode "$kind" mode modelabel || return
+  case $kind in
+    vip) a+=(--set "tuning_profile=$mode");;
+    *)   a+=(--mode "$mode");;
+  esac
+  # Protocols without a port of their own (ICMP, GRE, IPIP) get none, as in the panel.
+  case $tr in
+    ip.icmp|ip.gre|ip.ipip) port='';;
+    reverse.*) ask_tunnel_port 7000 port || return; a+=(--port "$port");;
+    *) ask_tunnel_port 51820 port || return; a+=(--port "$port");;
+  esac
+  if [[ $kind != reverse ]]; then
+    [[ -n $remote ]] || ask_ip 'IP of the FOREIGN server' remote || return
     a+=(--remote "$remote")
   fi
-  if [[ $kind == spoof ]]; then
-    ask 'Forged IPs of THIS server (a,b)' s1; ask 'Forged IPs of the FOREIGN server (a,b)' s2
-    a+=(--spoof-ips "$s1" --peer-spoof-ips "$s2")
+  ask_ports fwd || return
+  if [[ -n $port ]]; then
+    local x IFS=,; for x in $fwd; do
+      if [[ ${x%%[=/]*} == "$port" ]]; then
+        echo "  ${R}Port $port is the tunnel's own port; it cannot be forwarded too. Nothing was made.${Z}"; return
+      fi
+    done; unset IFS
   fi
-  ask 'Ports for users (Enter = 443), e.g. 443,2053 or 8080=443' fwd; fwd=${fwd:-443}
+  if [[ $kind == spoof ]]; then
+    echo "  ${D}Forged source addresses: addresses this tunnel claims to send from.${Z}"
+    echo "  ${D}The foreign server gets the same two lists swapped, by itself.${Z}"
+    ask_ips 'Forged IPs of THIS (Iran) server' s1 || return
+    ask_ips 'Forged IPs of the FOREIGN server' s2 || return
+    if [[ $s1 == "$s2" ]]; then echo "  ${R}The two lists must differ; nothing was made.${Z}"; return; fi
+    a+=(--spoof-ips "$s1" --peer-spoof-ips "$s2" --set "spoof_method=${method:-udp}")
+  fi
+  section 'Review - check, then confirm'
+  row 'Protocol:' "$tr"
+  [[ $kind == spoof ]] && row 'Packet shape:' "${method:-udp}"
+  [[ $kind == reverse ]] || row 'Foreign server:' "$remote"
+  case $kind in
+    reverse) row 'Mode:' "$modelabel";;
+    vip)     row 'Made for:' "$modelabel";;
+    *)       row 'Profile:' "$modelabel";;
+  esac
+  row 'Tunnel port:' "${port:-none for this protocol}"
+  row 'Forwarded ports:' "$fwd"
+  if [[ $kind == spoof ]]; then row 'Iran forged IPs:' "$s1"; row 'Foreign forged IPs:' "$s2"; fi
+  echo
+  yes 'Make it' || { echo '  Nothing was made.'; return; }
   if ! out=$("$T" "${a[@]}" --forward "$fwd" 2>&1); then echo; sed "s/^/  ${R}/; s/\$/$Z/" <<<"$out"; return; fi
   name=$(val "$out" name) tok=$(val "$out" token) ip=$(val "$out" local)
   # A reverse tunnel has no address of its own, and behind NAT the one of the interface is of no use.
   [[ -n $ip && $(val "$out" private) != true ]] || ip=$(IRANIP)
   [[ $ip =~ ^[0-9.]+$ ]] || ask 'Public IP of THIS (Iran) server' ip
   echo; dot "$E" "Made on this server: $name"
-  printf '\n  %sNow on the FOREIGN server:%s  titan  ->  Tunnels  ->  2  ->  paste this code:\n\n' "$B" "$Z"
-  printf '%s%s%s\n\n' "$E" "$(code_of "$tr|$kind|$name|$ip|$port|$(targets "$fwd")|$s1|$s2|$(val "$out" peer_cidr)|$(val "$out" address)|$(val "$out" key)|$tok")" "$Z"
+  printf '
+  %sNow on the FOREIGN server:%s  titan  ->  Tunnels  ->  2  ->  paste this code:
+
+' "$B" "$Z"
+  printf '%s%s%s
+
+' "$E" "$(code_of "$tr|$kind|$name|$ip|$port|$(targets "$fwd")|$s1|$s2|$(val "$out" peer_cidr)|$(val "$out" address)|$(val "$out" key)|$tok|$method|$mode")" "$Z"
   echo "  ${D}Keep it private: whoever has it can take the place of the foreign server.${Z}"
 }
 
 # FOREIGN server: paste the code, nothing else.
 join_tunnel() {
-  local code more dec x tr kind name ip port allow s1 s2 own peer key tok sum out
+  local code more dec x tr kind name ip port allow s1 s2 own peer key tok method mode sum out
   echo; echo "  ${B}FOREIGN server${Z} ${D}- paste the code that the Iran server showed.${Z}"
   ask 'Code' code; [[ -n $code ]] || return
   # A copy from a narrow screen may have line breaks in it.
@@ -101,16 +229,23 @@ join_tunnel() {
   if [[ $x != '1|'* || $sum != "$(printf '%s' "$x" | cksum | cut -d' ' -f1)" ]]; then
     echo "  ${R}The code is not complete. Copy all of it from the Iran server again.${Z}"; return
   fi
-  IFS='|' read -r _ tr kind name ip port allow s1 s2 own peer key tok <<<"$x"
+  IFS='|' read -r _ tr kind name ip port allow s1 s2 own peer key tok method mode <<<"$x"
   local -a a=(create --transport "$tr" --role foreign --name "$name" --allow-ports "$allow")
   [[ -z $tok ]] || a+=(--token -)
   case $kind in
     reverse) a+=(--server "$ip" --port "$port");;
-    spoof) a+=(--remote "$ip" --spoof-ips "$s2" --peer-spoof-ips "$s1");;
+    spoof) a+=(--remote "$ip" --spoof-ips "$s2" --peer-spoof-ips "$s1" --set "spoof_method=${method:-udp}")
+       [[ -z $port ]] || a+=(--port "$port");;
     *) a+=(--remote "$ip")
+       [[ -z $port ]] || a+=(--port "$port")
        # Without a token nothing else tells the addresses.
        [[ -n $tok ]] || { a+=(--address "$own" --peer-address "${peer%/*}"); [[ -z $key ]] || a+=(--key "$key"); };;
   esac
+  # The mode/profile chosen on the Iran server, as the panel sets it on both ends.
+  # A reverse tunnel's mode lives on the Iran end only; older codes carry none.
+  if [[ -n ${mode:-} && $kind != reverse ]]; then
+    if [[ $kind == vip ]]; then a+=(--set "tuning_profile=$mode"); else a+=(--mode "$mode"); fi
+  fi
   if ! out=$(printf '%s\n' "$tok" | "$T" "${a[@]}" 2>&1); then echo; sed "s/^/  ${R}/; s/\$/$Z/" <<<"$out"; return; fi
   printf '\n  Connecting '
   for _ in $(seq 20); do
@@ -139,7 +274,8 @@ my_tunnels() {
   local ZLABEL=Back p; local -a names=()
   mapfile -t names < <("$T" list 2>/dev/null | sed -nE 's/^[0-9]+\.[[:space:]]+([A-Za-z0-9_-]+).*/\1/p')
   if [[ ${#names[@]} -eq 0 ]]; then echo '  No tunnels yet.'; return; fi
-  echo; local i=0 n; for n in "${names[@]}"; do i=$((i + 1)); printf '  %d. %s\n' $i "$n"; done; echo
+  section 'My tunnels'
+  local i=0 n; for n in "${names[@]}"; do i=$((i + 1)); printf '  %d. %s\n' $i "$n"; done; echo
   ask 'Which one (Enter = back)' n; [[ $n =~ ^[0-9]{1,4}$ ]] && ((10#$n >= 1 && 10#$n <= ${#names[@]})) || return
   n=${names[10#$n-1]}
   choose 'Status and logs' 'Add a port' Start Stop Restart Delete 'Ping through the tunnel' 'Speed test'
@@ -157,9 +293,10 @@ my_tunnels() {
 # Make and manage tunnels from the command line, next to the web panel.
 manage_tunnels() {
   while :; do
-    echo; show list
-    ZLABEL=Back choose 'This is the IRAN server: make a tunnel, get a code' 'This is the FOREIGN server: paste the code' 'My tunnels: status, ports, speed, start, stop, delete' 'Connection test: what works between the two servers?'
-    case $c in 1) make_tunnel;; 2) join_tunnel;; 3) my_tunnels;; 4) conn_test;; 0) return;; esac
+    section 'Tunnels'
+    show list
+    ZLABEL=Back choose 'This is the IRAN server: make a tunnel, get a code' 'This is the FOREIGN server: paste the code' 'My tunnels: status, ports, speed, start, stop, delete'
+    case $c in 1) make_tunnel;; 2) join_tunnel;; 3) my_tunnels;; 0) return;; esac
     pause
   done
 }
@@ -167,28 +304,29 @@ manage_tunnels() {
 [[ $EUID -eq 0 ]] || { echo '  Root privileges required.'; exit 1; }
 trap 'echo; exit 0' INT
 while :; do
-  printf '\n%sTITAN TUNNEL%s %sv%s%s\n\n' "$B" "$Z" "$D" "$("$T" version 2>/dev/null | awk '{print $2}')" "$Z"
+  printf '\n  %sTITAN TUNNEL%s  %sv%s%s\n  %s%s%s\n\n' "$B" "$Z" "$D" "$("$T" version 2>/dev/null | awk '{print $2}')" "$Z" "$D" '----------------------------------------' "$Z"
   "$T" list >/dev/null 2>&1 || dot "$R" 'The engine is not running: systemctl restart titan'
   if [[ -f $CONF/panel.toml ]]; then
     s=$("$T" panel status 2>&1)
     if grep -q '^State.*running' <<<"$s"; then dot "$E" 'The web panel is running'; else dot "$R" 'The web panel is not running'; fi
     printf '  %s%s%s\n' "$B" "$(sed -n 's/^Address *: //p' <<<"$s")" "$Z"
     echo "  ${D}The panel does tunnels, ports, servers and tests. You can also make and manage tunnels here by hand.${Z}"
-    choose 'Tunnels and connection test' 'New password' 'Restart the panel (tunnels go on)' Update Uninstall
-    case $c in 1) manage_tunnels;; 2) "$T" panel password;; 3) show panel restart;; 4) update;; 5) remove; continue;; 0) exit 0;; esac
+    choose_main 'Tunnels' 'New password' 'Restart the panel (tunnels go on)' Update Uninstall
+    case $c in 0) conn_test;; 1) manage_tunnels;; 2) "$T" panel password;; 3) show panel restart;; 4) update;; 5) remove; continue;; 6) exit 0;; esac
   elif [[ -f $CONF/node.toml ]]; then
     dot "$E" 'This server is a node'
     echo "  ${D}Managed from the web panel on your Iran server; you can also make and manage tunnels here by hand.${Z}"
-    choose 'Tunnels and connection test' 'Test the connection to the panel' 'Leave the panel (tunnels stay)' Uninstall
-    case $c in 1) manage_tunnels;; 2) show node test;; 3) yes 'Leave the panel?' && show node leave;; 4) remove; continue;; 0) exit 0;; esac
+    choose_main 'Tunnels' 'Test the connection to the panel' 'Leave the panel (tunnels stay)' Uninstall
+    case $c in 0) conn_test;; 1) manage_tunnels;; 2) show node test;; 3) yes 'Leave the panel?' && show node leave;; 4) remove; continue;; 5) exit 0;; esac
   else
     dot "$D" 'No web panel is set up on this server'
-    choose 'Tunnels and connection test' 'Set up the web panel here (Iran server)' 'Connect this server to a panel (foreign server)' Uninstall
+    choose_main 'Tunnels' 'Set up the web panel here (Iran server)' 'Connect this server to a panel (foreign server)' Uninstall
     case $c in
+      0) conn_test;;
       1) manage_tunnels;;
       2) "$T" panel setup;;
       3) echo '  In the panel: Nodes, Add node, "TITAN is installed there already".'; ask 'Code' n; [[ -z $n ]] || printf '%s\n' "$n" | "$T" node join - 2>&1 | sed 's/^/  /';;
-      4) remove; continue;; 0) exit 0;;
+      4) remove; continue;; 5) exit 0;;
     esac
   fi
   pause

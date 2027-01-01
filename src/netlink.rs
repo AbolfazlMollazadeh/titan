@@ -20,7 +20,6 @@ const RTM_GETADDR: u16 = 22;
 const RTM_NEWROUTE: u16 = 24;
 const RTM_GETROUTE: u16 = 26;
 const RTM_NEWQDISC: u16 = 36;
-const RTM_DELQDISC: u16 = 37;
 const RTM_GETQDISC: u16 = 38;
 const TC_ROOT: u32 = 0xffff_ffff;
 /// Handle of the only queueing discipline TITAN creates ("tt" in ASCII).
@@ -459,9 +458,19 @@ impl Netlink {
         let foreign = |k: &str| NlError { errno: libc::EBUSY, detail: format!("a '{k}' qdisc is configured there") };
         let current = self.root_qdisc(index)?;
         let Some(rate) = rate else {
+            // No limit: fq, so the kernel paces what it hands to the tunnel
+            // (BBR's pacing needs it; the usual fq_codel or pfifo instead
+            // releases bursts that the workers then drop) and one connection
+            // cannot fill the queue ahead of the others. Best effort: a
+            // kernel without fq keeps its default queue.
             return match current {
-                Some((_, TITAN_QDISC)) => self.tc(RTM_DELQDISC, 0, index, TITAN_QDISC, TC_ROOT, |_| {}),
-                _ => Ok(()),
+                Some((k, TITAN_QDISC)) if k == "fq" => Ok(()),
+                Some((_, h)) if h != TITAN_QDISC => Ok(()), // the administrator's
+                _ => self
+                    .tc(RTM_NEWQDISC, NLM_F_CREATE | NLM_F_REPLACE, index, TITAN_QDISC, TC_ROOT, |m| {
+                        m.cstr(1, "fq");
+                    })
+                    .or(Ok(())),
             };
         };
         if let Some((k, h)) = &current
