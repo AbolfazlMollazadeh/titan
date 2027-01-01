@@ -27,10 +27,10 @@ case $f in
 esac
 o=$(m ir "[('$S','1'),('$S','1'),$Q,('Ports for users',''),('Keep it private',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]") && ok "$M: made on Iran" || { bad "$M Iran: $o"; exit; }
 code=$(grep -oE '^[A-Za-z0-9+/=]{60,}$' <<<"$o"); [ -n "$code" ] && ok "a code of ${#code} characters" || bad "no code: $o"
-o=$(m fo "[('$S','1'),('$S','2'),('Code: ','${code:0:${#code}-9}'),('not complete',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]") && ok 'half a code is refused' || bad "half: $o"
+o=$(m fo "[('$S','1'),('$S','2'),('Code: ','${code:0:${#code}-9}'),('not complete',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','5')]") && ok 'half a code is refused' || bad "half: $o"
 # As copied from a narrow screen: with line breaks.
 wrapped=$(fold -w 40 <<<"$code" | paste -sd'~' | sed 's/~/\\n/g')
-o=$(m fo "[('$S','1'),('$S','2'),('Code: ','$wrapped'),('Connected: ',None),('Press Enter',''),('$S','3'),('Which one','1'),('$S','1'),('Connected',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]") && ok "the code alone connects it${BLOCK:+, with $BLOCK blocked}" || { bad "foreign: $o"; t ir logs | tail -8; t fo logs | tail -8; }
+o=$(m fo "[('$S','1'),('$S','2'),('Code: ','$wrapped'),('Connected: ',None),('Press Enter',''),('$S','3'),('Which one','1'),('$S','1'),('Connected',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','5')]") && ok "the code alone connects it${BLOCK:+, with $BLOCK blocked}" || { bad "foreign: $o"; t ir logs | tail -8; t fo logs | tail -8; }
 n=$(t ir list | sed -nE 's/^1\.[[:space:]]+([A-Za-z0-9_-]+).*/\1/p'); check 'Iran says so too' wait_state ir "$n" Connected
 check 'a user gets through port 443' ns us timeout 30 python3 "$HERE/traffic.py" tcp 198.51.100.1 443 3 300000
 if [ -n "${HOLD:-}" ]; then sleep "$HOLD"; check "still up after $HOLD s" wait_state ir "$n" Connected 2; check 'without a disconnect' bash -c "[ \$(grep -c 'went silent' $W/ir/log $W/fo/log | awk -F: '{s+=\$2} END{print s}') = 0 ]"; fi

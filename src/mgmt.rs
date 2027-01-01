@@ -18,7 +18,10 @@ pub const VERSION: u32 = 1;
 /// Largest message: reports of a node with many tunnels, or its log lines.
 const MAX: usize = 4 << 20;
 /// Silence after which either end gives the connection up.
-pub const SILENCE: std::time::Duration = std::time::Duration::from_secs(45);
+/// Long enough to ride out a short Iran<->foreign disruption without either
+/// end tearing the management connection down; heartbeats are far more
+/// frequent than this, so a truly dead peer is still noticed.
+pub const SILENCE: std::time::Duration = std::time::Duration::from_secs(90);
 const PREFIX: &str = "titannode1_";
 /// Codes for additional Iran servers. Versions that know only foreign nodes refuse them.
 const PREFIX_IRAN: &str = "titannode2_";
@@ -329,6 +332,8 @@ impl Op {
             Self::LabMeasure { plan, .. } => 30 + u64::from(plan.duration()),
             Self::Path { .. } | Self::Ping { .. } | Self::System { .. } => 60,
             Self::Iperf { seconds, .. } => 30 + u64::from(*seconds),
+            // Only a look at the machine; the new-tunnel page waits on it.
+            Self::Capabilities => 10,
             _ => 40,
         })
     }
@@ -459,6 +464,11 @@ mod tests {
         let stop = Op::Stop { name: "a".into(), once: false }.request(Role::Foreign).unwrap().unwrap();
         assert_eq!(stop, serde_json::json!({ "op": "stop", "name": "a" }));
         assert!(Op::Diagnose.request(Role::Foreign).unwrap().is_none());
+    }
+    #[test]
+    fn capabilities_answer_quickly_or_not_at_all() {
+        // The new-tunnel page waits on this; it must stay well under its patience.
+        assert!(Op::Capabilities.limit() <= std::time::Duration::from_secs(10));
     }
     #[tokio::test]
     async fn sizes_are_limited() {

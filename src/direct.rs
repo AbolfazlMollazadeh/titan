@@ -301,6 +301,16 @@ pub async fn prepare(t: &Tunnel, d: &Direct, st: &Status) -> Result<Prepared, St
         let theirs = u32::from(t.side() == Side::Server);
         quiet(quiet_echo(&t.name, d.remote, setup.port, 0x5454_5600 | theirs), st);
     }
+    if t.transport == Transport::Spoof {
+        // Forged packets are not connections: without this every one of them
+        // pays a conntrack lookup (and the TCP shape, PSH+ACK without a
+        // handshake, is INVALID to the usual firewall rules). Best effort:
+        // the tunnel also works tracked, only slower.
+        match spoof_notrack(t, d, local) {
+            Ok(()) => st.log("Spoof packets bypass connection tracking (notrack)"),
+            Err(e) => st.log(format!("Spoof packets stay connection-tracked, which costs speed: {e}")),
+        }
+    }
     st.log(format!("Interface {ifname} up: {local} -> {}, {}, mtu {mtu}", d.remote, d.address));
     Ok(Prepared { mtu, local, carrier })
 }
@@ -488,7 +498,8 @@ pub fn nft_check(script: &str) -> Result<(), String> {
 }
 /// Remove tables of tunnels that do not exist any more. `known`: names of those that do.
 pub fn sweep_tables(known: &[String]) {
-    let keep: Vec<String> = known.iter().flat_map(|n| [table(n), format!("{}_fwd", table(n))]).collect();
+    let keep: Vec<String> =
+        known.iter().flat_map(|n| [table(n), format!("{}_fwd", table(n)), format!("{}_spoof", table(n))]).collect();
     let Ok(o) = Command::new("nft").args(["list", "tables"]).output() else { return };
     for l in String::from_utf8_lossy(&o.stdout).lines() {
         let w: Vec<_> = l.split_whitespace().collect();
@@ -546,10 +557,46 @@ fn mss_clamp(name: &str, ifname: &str, mtu: u32) -> Result<(), String> {
 }
 fn drop_firewall(name: &str) {
     let t = table(name);
-    // The table is absent for most tunnels, so failure is expected.
-    for family in ["inet", "ip"] {
-        let mut c = Command::new("nft");
-        let _ = c.args(["delete", "table", family, &t]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    // The tables are absent for most tunnels, so failure is expected.
+    for name in [t.clone(), format!("{t}_spoof")] {
+        for family in ["inet", "ip"] {
+            let mut c = Command::new("nft");
+            let _ = c.args(["delete", "table", family, &name]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
+    }
+}
+
+/// The nftables script that keeps a Spoof tunnel's forged packets out of
+/// connection tracking, in both directions and for nothing else: only the
+/// configured forged addresses, the real address of the other server, the
+/// protocol number on the wire and, where the shape has one, the tunnel port.
+fn spoof_notrack_script(t: &Tunnel, d: &Direct, local: IpAddr) -> Option<String> {
+    let o = &t.options;
+    let (IpAddr::V4(local), IpAddr::V4(remote)) = (local, d.remote) else { return None };
+    let proto = if o.protocol == 0 { o.spoof.method.protocol() } else { o.protocol };
+    // A port match also fixes the protocol number, so it is only right when
+    // the number on the wire is the shape's own.
+    let port = d.wireguard.as_ref().map_or(0, |k| k.port);
+    let dport = match (o.spoof.method, proto, port) {
+        (crate::options::SpoofMethod::Udp, 17, 1..) => format!(" udp dport {port}"),
+        (crate::options::SpoofMethod::Tcp, 6, 1..) => format!(" tcp dport {port}"),
+        _ => String::new(),
+    };
+    let set = |ips: &[std::net::Ipv4Addr]| ips.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+    let (mine, theirs) = (set(&o.spoof.source_ips), set(&o.spoof.peer_ips));
+    let name = format!("{}_spoof", table(&t.name));
+    Some(format!(
+        "table inet {name} {{}}\ndelete table inet {name}\ntable inet {name} {{\n\
+         chain in {{ type filter hook prerouting priority raw; policy accept;\n\
+         ip saddr {{ {theirs} }} ip daddr {local} meta l4proto {proto}{dport} counter ct notrack\n}}\n\
+         chain out {{ type filter hook output priority raw; policy accept;\n\
+         ip saddr {{ {mine} }} ip daddr {remote} meta l4proto {proto}{dport} counter ct notrack\n}}\n}}\n"
+    ))
+}
+fn spoof_notrack(t: &Tunnel, d: &Direct, local: IpAddr) -> Result<(), String> {
+    match spoof_notrack_script(t, d, local) {
+        Some(script) => nft(&script),
+        None => Err("Spoof needs IPv4 between the servers".into()),
     }
 }
 
@@ -918,5 +965,25 @@ mod tests {
         d.ttl = 9;
         assert_ne!(config_hash(&t, &d, local), "1a5483b6");
         assert!(!same_but_rate(&d, t.direct.as_ref().unwrap()));
+    }
+    #[test]
+    fn spoof_notrack_names_only_the_forged_packets() {
+        let mut t: Tunnel = toml::from_str(
+            "schema = 1\nname = \"sp-1\"\nrole = \"iran\"\ntransport = \"spoof\"\n[direct]\nremote = \"192.0.2.2\"\n\
+             address = \"10.9.1.1/30\"\npeer_address = \"10.9.1.2\"\n",
+        )
+        .unwrap();
+        t.options.spoof.source_ips = vec!["198.51.100.1".parse().unwrap(), "198.51.100.2".parse().unwrap()];
+        t.options.spoof.peer_ips = vec!["203.0.113.9".parse().unwrap()];
+        let d = t.direct.clone().unwrap();
+        let local = "192.0.2.1".parse().unwrap();
+        let s = spoof_notrack_script(&t, &d, local).unwrap();
+        assert!(s.contains("ip saddr { 203.0.113.9 } ip daddr 192.0.2.1 meta l4proto 17 counter"), "{s}");
+        assert!(s.contains("ip saddr { 198.51.100.1, 198.51.100.2 } ip daddr 192.0.2.2 meta l4proto 17"), "{s}");
+        assert_eq!(s.matches("ct notrack").count(), 2);
+        // An overridden protocol number keeps the shape but not its port match.
+        t.options.protocol = 58;
+        let s = spoof_notrack_script(&t, &d, local).unwrap();
+        assert!(s.contains("meta l4proto 58 counter ct notrack") && !s.contains("dport"), "{s}");
     }
 }

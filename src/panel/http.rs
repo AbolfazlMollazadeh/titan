@@ -101,6 +101,13 @@ pub async fn serve(app: Arc<App>, l: TcpListener) {
             let Ok(Ok(start)) = tokio::time::timeout(Duration::from_secs(10), hello).await else { return };
             let node = start.client_hello().alpn().is_some_and(|mut a| a.any(|p| p == mgmt::ALPN));
             if node {
+                if let Some(secs) = lock(&app.gate).wait(addr.ip()) {
+                    eprintln!(
+                        "Node connection from {} dropped: too many failed attempts, {secs} seconds to wait",
+                        addr.ip()
+                    );
+                    return;
+                }
                 titan_core::reverse::tune_link(&start.io);
                 let Ok(Ok(s)) =
                     tokio::time::timeout(Duration::from_secs(10), start.into_stream(app.node_tls.clone())).await

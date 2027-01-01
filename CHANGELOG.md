@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.17 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **Find the best tunnel** stays as it was: TITAN tries the protocols between your two servers
+  and recommends one, with its reasons.
+* **A tidier menu.** The connection test is now entry **0** on the main menu. Creating a tunnel
+  asks for the tunnel port and the forwarded ports separately, and for the mode, with the same
+  choices and defaults as the web panel.
+* **A second tunnel to the same server no longer collides with the first.** It takes the next
+  free inner subnet, tunnel port and key slot by itself.
+* **Nodes ride out short interruptions.** A brief silence no longer drops the management
+  connection, reconnection is quick, and the panel shows *Reconnecting* instead of dead.
+  Tunnels keep running while a node is away.
+* Creating a tunnel in the panel no longer hangs at the *Servers* step waiting for a server
+  that does not answer; it moves on and the settings check reports the exact problem.
+* Tunnels made from the command line also show in the web panel, where they can be edited,
+  started, stopped and speed-tested.
+
 ## 0.1.16 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **A tunnel from the menu now takes one code.** *Tunnels* asks where you are: on the Iran server

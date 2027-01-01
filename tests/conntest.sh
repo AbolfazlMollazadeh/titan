@@ -28,8 +28,8 @@ if [ $M = filtered ]; then
   m() { local n=$1; shift; TITAN_RUN=$W/$n/run TITAN_CONFIG=$W/$n/etc TITAN_BIN=$BIN MENU=$HERE/../scripts/menu.sh ns "$n" python3 -c "
 import sys,os; sys.path.insert(0,'$HERE'); import menu
 print(menu.session(dict(os.environ), $1, 60))"; }
-  S='Select: '; m fo "[('$S','1'),('4. Connection test',None),('$S','4'),('IP of the OTHER','192.0.2.1'),('best first',None),('make the tunnel','n'),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]" >"$W/fo.txt" & w=$!
-  o=$(m ir "[('$S','1'),('$S','4'),('IP of the OTHER','192.0.2.2'),('best first',None),('make the tunnel','y'),('IRAN server',None),('Ports for users',''),('Keep it private',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]") && ok 'menu: the test leads to a tunnel with the best method' || bad "menu: $o"
+  S='Select: '; m fo "[('0. Connection test',None),('$S','0'),('IP of the OTHER','192.0.2.1'),('best first',None),('make the tunnel','n'),('Press Enter',''),('$S','5')]" >"$W/fo.txt" & w=$!
+  o=$(m ir "[('0. Connection test',None),('$S','0'),('IP of the OTHER','192.0.2.2'),('best first',None),('make the tunnel','y'),('IRAN server',None),('Ports for users',''),('Keep it private',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','5')]") && ok 'menu: the test leads to a tunnel with the best method' || bad "menu: $o"
   rules; sed -n '/LINE/,/best/p' <<<"$o"; wait $w && ok 'the other end shows a result too' || bad "foreign: $(cat "$W/fo.txt")"
 fi
 ns fo "$BIN" --json conntest 192.0.2.1 >"$W/fo.json" & w=$!; sleep 1; check 'ends' ns ir "$BIN" --json conntest 192.0.2.2 </dev/null

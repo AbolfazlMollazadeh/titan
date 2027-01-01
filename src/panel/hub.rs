@@ -61,14 +61,13 @@ impl Hub {
         let n = self.next.fetch_add(1, Relaxed);
         let (tx, rx) = oneshot::channel();
         lock(&o.waiting).insert(n, tx);
-        let r = async {
+        // Sending counts too: a full queue to a stuck node must not wait for ever.
+        let r = tokio::time::timeout(Duration::from_secs(limit), async {
             o.tx.send(ToNode::Ask { id: n, op }).await.map_err(|_| "the node is offline".to_string())?;
-            tokio::time::timeout(Duration::from_secs(limit), rx)
-                .await
-                .map_err(|_| "the node did not answer in time".to_string())?
-                .map_err(|_| "the node disconnected".to_string())?
-        }
-        .await;
+            rx.await.map_err(|_| "the node disconnected".to_string())?
+        })
+        .await
+        .map_err(|_| "the node did not answer in time".to_string())?;
         lock(&o.waiting).remove(&n);
         r
     }
@@ -153,6 +152,9 @@ pub async fn serve(app: Arc<App>, s: tokio_rustls::server::TlsStream<TcpStream>,
         let r = recognise(&app, &h, fp, &x, ip);
         // Not counted as a failed attempt: nobody guesses a key of 256 bits, but a node that was
         // removed keeps calling, and would lock its server out of joining again.
+        if r.is_ok() {
+            lock(&app.gate).good(ip);
+        }
         if let Err(e) = &r {
             eprintln!("Node refused from {ip}: {e}");
         }
@@ -190,7 +192,7 @@ pub async fn serve(app: Arc<App>, s: tokio_rustls::server::TlsStream<TcpStream>,
     let writer = async {
         loop {
             // Also a sign of life for the node.
-            let m = match tokio::time::timeout(Duration::from_secs(20), rx.recv()).await {
+            let m = match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
                 Ok(Some(m)) => m,
                 Ok(None) => return,
                 Err(_) => ToNode::Pace { secs: super::live::pace(&app) },
@@ -267,7 +269,10 @@ pub fn list(app: &App) -> Result<Vec<Value>> {
     )?;
     let on = app.hub.all();
     let add = |(id, mut v): (i64, Value)| {
+        // Seen recently but not connected: a disruption, not a dead node.
+        v["reconnecting"] = (now().saturating_sub(v["seen"].as_u64().unwrap_or(0)) < 180).into();
         if let Some(o) = on.get(&id) {
+            v["reconnecting"] = false.into();
             let e = lock(&o.engine);
             v["online"] = true.into();
             v["since"] = o.since.into();

@@ -132,6 +132,25 @@ pub fn allocate(t: Transport, role: Role, a: IpAddr, b: IpAddr, key: Option<u32>
     }
 }
 
+/// The deterministic subnet of this pair, or the next free variant when an
+/// earlier tunnel between the same servers already holds it. `free` decides
+/// what is taken (existing tunnels, interfaces, routes).
+pub fn allocate_free(
+    t: Transport,
+    role: Role,
+    a: IpAddr,
+    b: IpAddr,
+    key: Option<u32>,
+    free: impl Fn(&Cidr) -> bool,
+) -> Option<(Cidr, IpAddr)> {
+    (0..256u32)
+        .map(|i| {
+            let salt = if i == 0 { key } else { Some(1000 + i * 7919 + key.unwrap_or(0)) };
+            allocate(t, role, a, b, salt)
+        })
+        .find(|(addr, _)| free(addr))
+}
+
 /// Networks of VIP tunnels: 10.10.10.0/24 and the ones after it. Iran is .1, the foreign server .2.
 pub fn allocate_vip(role: Role, n: u8) -> (Cidr, IpAddr) {
     let ip = |h: u8| IpAddr::from([10, 10, 10u8.wrapping_add(n), h]);
@@ -182,6 +201,20 @@ mod tests {
             assert!(i.contains(f.ip));
             assert_ne!(allocate(t, Role::Iran, a, b, Some(5)).0, i);
         }
+    }
+    #[test]
+    fn second_tunnel_gets_the_next_free_subnet() {
+        let (a, b): (IpAddr, IpAddr) = ("192.0.2.1".parse().unwrap(), "198.51.100.7".parse().unwrap());
+        let first = allocate(Transport::Esp, Role::Iran, a, b, None).0;
+        // tt-gir already holds the deterministic subnet.
+        let taken = [first];
+        let (addr, peer) =
+            allocate_free(Transport::Esp, Role::Iran, a, b, None, |x| !taken.iter().any(|t| t.overlaps(x))).unwrap();
+        assert!(!addr.overlaps(&first), "{addr} vs {first}");
+        assert!(addr.contains(peer));
+        // Nothing taken: the deterministic subnet, as before.
+        let (same, _) = allocate_free(Transport::Esp, Role::Iran, a, b, None, |_| true).unwrap();
+        assert_eq!(same, first);
     }
     #[test]
     fn private_ranges() {

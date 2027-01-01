@@ -4,7 +4,7 @@
 # From an unpacked release archive it uses the local files only and downloads nothing. Started without one,
 #   bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 # it gets the latest release from GitHub, checks its SHA-256 and goes on from there; TITAN that is installed already is updated.
-#   TITAN_VERSION=0.1.16           this version instead of the latest one
+#   TITAN_VERSION=0.1.17           this version instead of the latest one
 #
 #   install.sh                    sets up the web panel, or upgrades (without a terminal: engine only, or upgrades)
 #   install.sh iran [OPTIONS]     web panel and engine; OPTIONS go to 'titan panel setup'
@@ -135,6 +135,20 @@ if [[ -d $CONF/tunnels ]]; then
   good 'existing configuration is valid and will be kept'
 fi
 [[ -c /dev/net/tun ]] || warn '/dev/net/tun is missing; TITAN UDP and ICMP tunnels will not work'
+# nftables carries the kernel forwarder, MSS clamping and the Spoof notrack
+# rules. Best effort: without it those fall back or stay tracked, TITAN runs.
+if ! command -v nft >/dev/null; then
+  echo 'nftables is missing; trying to install it (the kernel forwarder and Spoof speed need it)'
+  if command -v apt-get >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q nftables >/dev/null 2>&1 \
+      || { apt-get update -q >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -q nftables >/dev/null 2>&1; } || true
+  elif command -v dnf >/dev/null; then dnf install -y -q nftables >/dev/null 2>&1 || true
+  elif command -v yum >/dev/null; then yum install -y -q nftables >/dev/null 2>&1 || true
+  elif command -v apk >/dev/null; then apk add --no-cache -q nftables >/dev/null 2>&1 || true
+  elif command -v zypper >/dev/null; then zypper --non-interactive install -q nftables >/dev/null 2>&1 || true
+  fi
+  if command -v nft >/dev/null; then good 'nftables installed'; else warn 'nftables could not be installed; the kernel forwarder is unavailable and Spoof packets stay connection-tracked'; fi
+fi
 if [[ $WHAT == setup ]] && command -v ss >/dev/null; then
   o=$(ss -Hltnp 2>/dev/null | sed -n 's/.*[:.]\([0-9]\{1,5\}\) .*users:(("\([^"]*\)".*/\1 \2/p' | grep -v ' titan' | sort -un | awk '{printf "%s%s (%s)", (NR>1?", ":""), $1, $2}')
   [[ -z $o ]] || good "ports used by other services, left alone: $o"

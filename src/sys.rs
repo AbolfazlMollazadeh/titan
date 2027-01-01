@@ -77,6 +77,15 @@ pub fn receive_buffer(fd: &impl AsFd, bytes: i32) {
 pub fn send_buffer(fd: &impl AsFd, bytes: i32) {
     buffer(fd, libc::SO_SNDBUFFORCE, libc::SO_SNDBUF, bytes);
 }
+/// What the kernel really gave a socket: (receive, send) bytes as it reports
+/// them, which is twice what was asked for. `None` = it would not say.
+pub fn buffer_sizes(fd: &impl AsFd) -> Option<(i32, i32)> {
+    let one = |name| {
+        let mut b = [0u8; 4];
+        getsockopt_bytes(fd, libc::SOL_SOCKET, name, &mut b).ok().map(|_| i32::from_ne_bytes(b))
+    };
+    Some((one(libc::SO_RCVBUF)?, one(libc::SO_SNDBUF)?))
+}
 /// Largest receive window this TCP socket may offer.
 pub fn window_clamp(fd: &impl AsFd, bytes: i32) {
     let _ = setsockopt(fd, libc::IPPROTO_TCP, libc::TCP_WINDOW_CLAMP, &bytes);

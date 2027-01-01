@@ -210,7 +210,7 @@ async fn connect(c: &mut NodeConfig) -> Result<(Stream, String), End> {
         }
         Ok((s, w.name))
     };
-    let r = tokio::time::timeout(Duration::from_secs(20), work)
+    let r = tokio::time::timeout(Duration::from_secs(10), work)
         .await
         .map_err(|_| lost("the panel did not answer in time".into()))??;
     if c.secret.take().is_some() {
@@ -282,7 +282,7 @@ async fn session(s: Stream) -> String {
             if tx.send(FromNode::Report { load: load.read(), engine, rss }).await.is_err() {
                 break;
             }
-            let secs = u64::from(*pace.borrow_and_update()).clamp(1, 30);
+            let secs = u64::from(*pace.borrow_and_update()).clamp(1, 10);
             tokio::select! { () = tokio::time::sleep(Duration::from_secs(secs)) => {}, _ = pace.changed() => {} }
         }
         "stopped".to_string()
@@ -331,21 +331,32 @@ async fn run() -> Result<(), String> {
         loop {
             let mut c = load()?;
             let t = std::time::Instant::now();
+            let mut was_connected = false;
             let (state, why) = match connect(&mut c).await {
                 Ok((s, name)) => {
+                    was_connected = true;
+                    note("reconnecting", &name);
                     note("connected", &name);
                     eprintln!("Connected to the panel at {}:{} as {name}", c.panel, c.port);
-                    ("disconnected", session(s).await)
+                    ("reconnecting", session(s).await)
                 }
                 Err(End::Lost(e)) => ("disconnected", e),
                 Err(End::Refused(e)) => ("refused", e),
             };
             note(state, &why);
             eprintln!("{why}");
-            if t.elapsed() > Duration::from_secs(60) {
+            // A connection that worked resets the delay: after a short
+            // disruption the node is back in about a second, not after the
+            // long wait a run of failures had built up. Tunnels never
+            // depended on this connection and keep running throughout.
+            if was_connected || t.elapsed() > Duration::from_secs(60) {
                 attempt = 0;
             }
-            let wait = if state == "refused" { Duration::from_secs(120) } else { reverse::backoff(attempt) };
+            let wait = if state == "refused" {
+                Duration::from_secs(60)
+            } else {
+                reverse::backoff(attempt).min(Duration::from_secs(15))
+            };
             attempt += 1;
             tokio::time::sleep(wait).await;
         }

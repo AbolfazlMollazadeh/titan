@@ -1148,6 +1148,8 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
             Ok(())
         }
         ["methods"] => more::methods(json_out),
+        // Deliberately not in USAGE, the panel or the docs.
+        ["spoof-check", ref rest @ ..] => spoofcheck::run(rest),
         ["config", n] => more::show_config(n),
         ["start" | "stop", n, "--once"] => {
             call(&json!({ "op": a[0], "name": n, "once": true }))?;
