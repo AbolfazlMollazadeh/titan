@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.16 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **A tunnel from the menu now takes one code.** *Tunnels* asks where you are: on the Iran server
+  you choose the method and get a code; on the foreign server you paste it, and it connects. Works
+  for every method, also those without keys (GRE, IPIP, ICMP). A code that was not copied completely is refused.
+* **ESP no longer needs UDP.** Its key exchange travels inside IP protocol 50 like the data, and
+  only falls back to the UDP port. Before, ESP stayed in *Waiting* on lines that block UDP. Both
+  servers need 0.1.16 for that; with an older one it goes on over UDP.
+* **Connection test in the menu** and as `titan conntest PEER_IP`: run on both servers, it shows
+  which of eight protocols the line lets through in each direction, latency, and the methods that suit.
+* *My tunnels* has ping and speed test.
+
 ## 0.1.15 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **The CLI tunnel menu is now organised by family, like the web panel's own groups.** Creating a

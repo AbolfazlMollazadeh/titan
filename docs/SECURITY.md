@@ -41,7 +41,7 @@
   180 seconds, forward secret.
 * TITAN UDP seals every packet with AES-256-GCM (AWS-LC). The packet number is the nonce, counts up and is never reused; each worker has a key of its own. A window of 2048 packets per worker
   refuses repeated and old ones.
-* ESP: the handshake runs over the UDP port, its keys go to the kernel (`rfc4106(gcm(aes))`, 32 byte key, replay window of the kernel). Only states and policies with TITAN's own interface number are
+* ESP: the handshake runs inside IP protocol 50 or, if that is not answered, over the UDP port; it is the same handshake either way. Its keys go to the kernel (`rfc4106(gcm(aes))`, 32 byte key, replay window of the kernel). Only states and policies with TITAN's own interface number are
   created and removed; other IPsec configuration is left alone. If the key exchange fails, no packet leaves in clear text.
 * `learn_peer` follows a client to another address only after a complete handshake from there.
 * The pairing token of these two contains the private key of the foreign end, made on the Iran server, and the pre-shared key. Treat it like a password. The panel passes it over the encrypted node connection.

@@ -51,7 +51,7 @@ jittered backoff (0.5-30 s).
 | Method | Encapsulated by | Session | Proof before *Connected* |
 |---|---|---|---|
 | TITAN UDP | TITAN: TUN device, one UDP port | Noise handshake, keepalive 5 s, silent after 20 s | session, then data both ways |
-| ESP | kernel: xfrm interface with a number of its own | same handshake on a UDP port, keys to the kernel | session, then data both ways |
+| ESP | kernel: xfrm interface with a number of its own | same handshake inside protocol 50 or on a UDP port, keys to the kernel | session, then data both ways |
 | GRE, IPIP | kernel | none | data both ways |
 | ICMP | TITAN: TUN device, echo messages | greeting without identity | data both ways |
 

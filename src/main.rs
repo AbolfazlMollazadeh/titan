@@ -43,6 +43,7 @@ Usage: titan [COMMAND]
   last-error                   tunnels that report a problem, and why
   license                      not needed; says so
   diagnose [PEER_IP] [--seconds N]  find bottlenecks: CPU, SoftIRQ, NIC, drops (read-only)
+  conntest PEER_IP [--wait N]  which protocols the line lets through; run it on both servers at the same time
   logs [NAME]                  recent engine or tunnel log
   discover [PEER_IP]           interface, source address and MTU
   port [list]                  port forwarding rules (docs/CLI.md: add, edit, enable, disable, delete)
@@ -523,6 +524,60 @@ fn engine_main(args: &[String]) -> Result<(), String> {
     let res = rt.block_on(engine::main(&c, &r));
     rt.shutdown_timeout(std::time::Duration::from_secs(1));
     res
+}
+
+fn run_conntest(ip: &str, opts: &[&str], json_out: bool) -> Result<(), String> {
+    let peer = ip.parse().map_err(|_| format!("'{ip}' is not a valid IPv4 address"))?;
+    let wait = match opts {
+        [] => 600,
+        ["--wait", n] => n.parse().map_err(|_| format!("'{n}' is not a number of seconds"))?,
+        _ => return Err("usage: titan conntest PEER_IP [--wait SECONDS]".into()),
+    };
+    let v = conntest::run(peer, std::time::Duration::from_secs(wait), |s| {
+        if !json_out {
+            println!("{s}");
+        }
+    })?;
+    if json_out {
+        println!("{v}");
+        return Ok(());
+    }
+    let rows = v["lines"].as_array().cloned().unwrap_or_default();
+    let ms = |x: &Value| x.as_f64().map_or("-".into(), |x| format!("{x:.0} ms"));
+    println!("\n{:<9}{:>8}{:>8}{:>9}{:>9}   RESULT", "LINE", "SENT", "RECV", "PING", "JITTER");
+    for r in &rows {
+        let word = text(&r["result"]);
+        let color = match word.as_str() {
+            "GOOD" => "32",
+            "WEAK" => "33",
+            _ => "31",
+        };
+        let share = |k: &str| format!("{:.0}%", r[k].as_f64().unwrap_or(0.0));
+        println!(
+            "{:<9}{:>8}{:>8}{:>9}{:>9}   {}{}",
+            text(&r["line"]),
+            share("to_other"),
+            share("from_other"),
+            ms(&r["rtt_ms"]),
+            ms(&r["jitter_ms"]),
+            paint(color, &word),
+            r["fault"].as_str().map_or(String::new(), |f| format!("  ({f})")),
+        );
+    }
+    println!("\nSENT: arrived at the other server. RECV: arrived here.");
+    for r in rows.iter().filter(|r| r["note"].is_string() && r["result"] == "GOOD") {
+        println!("{} passes, but cannot be used: {}.", text(&r["line"]), text(&r["note"]));
+    }
+    let mut good = rows.iter().filter(|r| r["usable"] == true).peekable();
+    if good.peek().is_none() {
+        println!("No protocol passes well in both directions. A firewall on one of the servers may be in the way.");
+        return Ok(());
+    }
+    println!("\n{}", paint("38;5;117", "These work on this line, best first:"));
+    for (i, r) in good.enumerate() {
+        println!("  {}. {:<20} ({})", i + 1, text(&r["menu"]), text(&r["method"]));
+    }
+    Ok(())
 }
 
 fn run_bench(name: &str, opts: &[&str], json_out: bool) -> Result<(), String> {
@@ -1139,6 +1194,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
         }
         ["bench", n, ref opts @ ..] => run_bench(n, opts, json_out),
         ["diagnose", ref opts @ ..] => run_diagnose(opts, json_out),
+        ["conntest", ip, ref opts @ ..] => run_conntest(ip, opts, json_out),
         ["logs"] => follow_log(None),
         ["logs", n] => follow_log(Some(n)),
         ["discover", ref rest @ ..] if rest.len() <= 1 => {

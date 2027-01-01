@@ -4,6 +4,7 @@ pub mod bench;
 pub mod catalog;
 pub mod compat;
 pub mod config;
+pub mod conntest;
 pub mod ctl;
 pub mod diagnose;
 pub mod direct;

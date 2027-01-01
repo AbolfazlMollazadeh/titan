@@ -10,7 +10,7 @@ Except for Spoof, TITAN sends only from addresses that belong to the server. ESP
 |---|---|---|---|---|---|
 | TITAN UDP | UDP, one port | `Noise_IKpsk2_25519_AESGCM_SHA256`, then a 16 byte header, the packet and a 16 byte tag | static key and pre-shared key, both ends | AES-256-GCM, replay window, new keys every 180 s | TITAN |
 | Raw TCP | TCP, one port, one connection for each worker | the packets of TITAN UDP, each with its length (16 bits) in front | as TITAN UDP | as TITAN UDP | TITAN |
-| ESP | IP protocol 50, UDP port for keys | RFC 4303 with extended sequence numbers, `rfc4106(gcm(aes))` | same handshake | AES-256-GCM by the kernel, replay window 2048, new keys every 180 s | kernel, keys by TITAN |
+| ESP | IP protocol 50, also for the keys (UDP port as second way) | RFC 4303 with extended sequence numbers, `rfc4106(gcm(aes))` | same handshake | AES-256-GCM by the kernel, replay window 2048, new keys every 180 s | kernel, keys by TITAN |
 | IPIP | IP protocol 4 | RFC 2003 | outer address only | none | kernel |
 | GRE | IP protocol 47 | RFC 2784, optional key RFC 2890 | outer address only | none; the key is a number, not a password | kernel |
 | ICMP | echo request and reply | 12 byte header, packet | outer address, number | checksum against damage only | TITAN |

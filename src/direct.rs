@@ -693,8 +693,7 @@ async fn esp(
         ttl: d.ttl,
         id: 0,
     };
-    let sock = plane::udp_socket(&setup, false)?;
-    let sock = Arc::new(tokio::net::UdpSocket::from_std(sock).map_err(|e| e.to_string())?);
+    let doors = Arc::new(plane::esp::Doors::open(&setup, st)?);
     let (l, rx) = Peer::new(fixed, st.clone());
     let _ = link.set(l.clone());
     let c = Control {
@@ -711,8 +710,8 @@ async fn esp(
     };
     let keyed = Box::new(plane::esp::Esp::new(&t.name, own, st.clone()));
     tokio::select! {
-        r = plane::listen(sock.clone(), l) => r,
-        r = plane::keep(c, Voice::Socket(sock), keyed) => r,
+        r = doors.listen(&l) => r,
+        r = plane::keep(c, Voice::Socket(doors.clone()), keyed) => r,
     }
 }
 

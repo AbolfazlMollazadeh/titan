@@ -1064,9 +1064,15 @@ fn millis() -> u64 {
 /// Sends what is not a packet of the user.
 pub enum Voice {
     Plane(Arc<Running>, Option<Arc<[u8]>>),
-    Socket(Arc<tokio::net::UdpSocket>),
+    Socket(Arc<esp::Doors>),
 }
 impl Voice {
+    /// The last call was not answered: try the next one another way, if there is one.
+    fn turn(&self) {
+        if let Self::Socket(d) = self {
+            d.turn();
+        }
+    }
     fn lanes(&self) -> usize {
         match self {
             Self::Plane(r, _) => r.wires.len(),
@@ -1091,7 +1097,7 @@ impl Voice {
                 let t = Transmit { destination: to, ecn: None, contents: &b, segment_size: None, src_ip: from };
                 let _ = state.try_send(sock.into(), &t);
             }
-            Self::Socket(s) => drop(s.try_send_to(m, to)),
+            Self::Socket(d) => d.send(to, m),
         }
     }
 }
@@ -1331,6 +1337,9 @@ pub async fn keep(mut c: Control, voice: Voice, mut keyed: Box<dyn Keyed>) -> Re
             if c.side == Side::Client && Instant::now() >= next {
                 let Some(to) = c.to else { return Err("the address of the server is missing".into()) };
                 let spi = keyed.number();
+                if tries > 0 {
+                    voice.turn();
+                }
                 let (m, p) = c.identity.hello(own(spi))?;
                 voice.send(0, to, None, &m);
                 st.log_at(Level::Debug, format!("Handshake sent to {to}"));
@@ -1358,20 +1367,6 @@ fn greet(v: &Voice, l: &Link, s: &Session, to: Option<SocketAddr>) {
         // With a place in the order, so that nobody waits for its number.
         if s.seal(lane as u8, [l.missing.load(Relaxed), u8::from(s.peer.repairs)], &mut b, 0) {
             v.send(lane, to, from, &b);
-        }
-    }
-}
-
-/// Reads the socket of a method whose packets the kernel carries.
-pub async fn listen(sock: Arc<tokio::net::UdpSocket>, link: Arc<Link>) -> Result<(), String> {
-    let mut b = vec![0u8; 2048];
-    loop {
-        match sock.recv_from(&mut b).await {
-            Ok((n, from)) => {
-                let all = read(&link.sessions).clone();
-                let _ = link.incoming(&all, from, None, &mut b[..n], &mut More::default());
-            }
-            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
         }
     }
 }
@@ -1445,11 +1440,12 @@ mod tests {
             })
             .unwrap()
         };
-        let udp = || async { Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap()) };
-        let end = |sock: Arc<tokio::net::UdpSocket>, identity, side, to| {
+        let udp = || async { Arc::new(esp::Doors::udp(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap())) };
+        let end = |sock: Arc<esp::Doors>, identity, side, to| {
             let st = Arc::new(Status::new("t"));
             let (link, rx) = Link::new(None, st);
-            tokio::spawn(listen(sock.clone(), link.clone()));
+            let (doors, l) = (sock.clone(), link.clone());
+            tokio::spawn(async move { doors.listen(&l).await });
             let c = Control {
                 link: link.clone(),
                 rx,
@@ -1465,7 +1461,7 @@ mod tests {
             (link, tokio::spawn(keep(c, Voice::Socket(sock), Box::new(Plain))))
         };
         let (s, c) = (udp().await, udp().await);
-        let at = s.local_addr().unwrap();
+        let at = s.local().unwrap();
         let (server, _t) = end(s, id(&a, &bp), Side::Server, None);
         let (client, first) = end(c, id(&b, &ap), Side::Client, Some(at));
         let up = |l: Arc<Link>| async move {
@@ -1482,7 +1478,7 @@ mod tests {
         // The client comes back from another address with a new session.
         first.abort();
         let c2 = udp().await;
-        let from = c2.local_addr().unwrap();
+        let from = c2.local().unwrap();
         let (client, _t2) = end(c2, id(&b, &ap), Side::Client, Some(at));
         assert!(up(client).await);
         for _ in 0..50 {

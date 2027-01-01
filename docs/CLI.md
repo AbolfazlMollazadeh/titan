@@ -1,9 +1,16 @@
 # Commands for scripts and repair
 
 **You do not need this page to use TITAN: everything is done in the web panel.** `titan` without arguments opens a menu: the address of the panel, a new password, update and
-removal, and a **Tunnels** section that lists tunnels and can create, show, manage ports, start, stop, restart
-and delete them from the command line, next to the web panel. Creating a tunnel is grouped by family
-(Reverse, Direct, VIP, Spoof), then the method, the ports and the addresses, and prints the ready command for the foreign server. The commands below are what the engine offers to the panel, to scripts and for repair. All need root.
+removal, and **Tunnels and connection test**, which works without the panel:
+
+1. *This is the IRAN server*: choose a method, give the address of the foreign server and the ports. It shows one **code**.
+2. *This is the FOREIGN server*: paste the code. Nothing else is asked; it says when the tunnel is connected. The code holds the keys of the tunnel: keep it private.
+3. *My tunnels*: status and logs, ports, start, stop, restart, delete, ping and speed through the tunnel.
+4. *Connection test*: start it on both servers, each with the address of the other. It sends 250 kB each way with UDP, ESP, GRE, ICMP, TLS, TCP, IPIP and Bare IP
+   and shows on both servers what arrived, latency, and which methods suit the line. The same without the menu: `titan conntest PEER_IP` (`--json`, `--wait SECONDS`).
+   It uses port 39517 (UDP, TCP) and 39518 (TCP) while it runs; firewalls of the servers must let these and the protocols in, or they count as blocked.
+
+The commands below are what the engine offers to the panel, to scripts and for repair. All need root.
 
     titan methods                                                                 # all protocols, what works here and why not
     titan create --transport ip.udp --role iran --remote 198.51.100.2 --forward 443
@@ -23,7 +30,7 @@ Protocols of older versions cannot be created any more; `list`, `start`, `stop`,
 | `--stopped`, `--no-boot` | do not start now; do not start with the server. Independent of each other |
 | `--remote`, `--local` | IP tunnels: peer and (optional) own outer address |
 | `--address`, `--peer-address` | IP tunnels: inner network and peer inner address, given together |
-| `--port` | tunnel port: Iran end of reverse tunnels (TCP), TITAN UDP and the key exchange of ESP (UDP, 51820) |
+| `--port` | tunnel port: Iran end of reverse tunnels (TCP), TITAN UDP and the second way for the key exchange of ESP (UDP, 51820) |
 | `--forward` | Iran: `443`, `8000-8010`, `443=8443` (listen=target), suffix `/tcp`, `/udp`, `/both` |
 | `--server`, `--token` | foreign end of a reverse tunnel; the token also for TITAN UDP and ESP |
 | `--allow-ports` | foreign: allowed target ports instead of those in the token: a list, `none` or `any` |

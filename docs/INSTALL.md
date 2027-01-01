@@ -5,7 +5,7 @@ The short way, as root on a server that reaches GitHub:
     bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 
 It gets the latest release, checks its SHA-256 against the file next to it on GitHub, and starts the installer below. `iran` or `node` with their options can follow
-the command. Where TITAN is installed already it makes a backup in `/root` and updates. `TITAN_VERSION=0.1.15` before `bash` chooses a version.
+the command. Where TITAN is installed already it makes a backup in `/root` and updates. `TITAN_VERSION=0.1.16` before `bash` chooses a version.
 
 What follows is the way with an archive you copied yourself: nothing is compiled and nothing is downloaded from the internet. Needs systemd and glibc 2.31 or later on AMD64 or ARM64.
 
@@ -13,9 +13,9 @@ What follows is the way with an archive you copied yourself: nothing is compiled
 
 Copy the archive for the CPU (`uname -m`: `x86_64` = amd64, `aarch64` = arm64) and its `.sha256` file to the server, then:
 
-    sha256sum -c TITAN-v0.1.15-linux-amd64.tar.gz.sha256
-    tar xzf TITAN-v0.1.15-linux-amd64.tar.gz
-    cd TITAN-v0.1.15-linux-amd64
+    sha256sum -c TITAN-v0.1.16-linux-amd64.tar.gz.sha256
+    tar xzf TITAN-v0.1.16-linux-amd64.tar.gz
+    cd TITAN-v0.1.16-linux-amd64
     sudo ./install.sh iran
 
 It asks for the server address, the panel port, a user name, a password, the secret path and the certificate, and offers
@@ -70,7 +70,7 @@ Upgrading: `docs/UPGRADE.md`. Going back: `docs/ROLLBACK.md`.
 | Method | Between the servers | On the servers |
 |---|---|---|
 | TITAN UDP | one UDP port, 51820 unless chosen otherwise | `/dev/net/tun` |
-| ESP | IP protocol 50 and one UDP port for the keys | kernel module `xfrm_interface` and ESP; no NAT in between |
+| ESP | IP protocol 50; the UDP port only towards versions before 0.1.16 | kernel module `xfrm_interface` and ESP; no NAT in between |
 | IPIP, GRE | IP protocol 4 or 47 | kernel modules `ipip` or `ip_gre` |
 | ICMP | echo messages | `/dev/net/tun` |
 | TCP, WS, HEKATON | one TCP port on the Iran server, for HEKATON also UDP | - |
