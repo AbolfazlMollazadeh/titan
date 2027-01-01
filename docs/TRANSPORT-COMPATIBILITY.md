@@ -15,6 +15,7 @@ Except for Spoof, TITAN sends only from addresses that belong to the server. ESP
 | GRE | IP protocol 47 | RFC 2784, optional key RFC 2890 | outer address only | none; the key is a number, not a password | kernel |
 | ICMP | echo request and reply | 12 byte header, packet | outer address, number | checksum against damage only | TITAN |
 | Spoof | UDP, one port, forged source addresses | the packets of TITAN UDP | static key and pre-shared key, both ends; packets are taken only from the configured forged addresses | as TITAN UDP | TITAN |
+| TITAN FUSION | IP protocol 50, 51, 47, 115 and 1 at the same time | the packets of TITAN UDP behind the header of each, and a probe of its own on every path | as TITAN UDP | as TITAN UDP; the headers protect nothing | TITAN |
 | AH, EtherIP, L2TP, 6in4, SCTP, DCCP, IPComp, UDP-Lite, HIP, MPLS-in-IP | IP protocol 51, 97, 115, 41, 132, 33, 108, 136, 139, 137 | a well-formed header of that protocol, then the packets of TITAN UDP | as TITAN UDP | as TITAN UDP; the header itself protects nothing | TITAN |
 
 **The last row is ten carriers, not ten implementations.** They exist for lines that let one of these protocol numbers through and block the rest. Only another TITAN server understands them: no IPsec gateway,

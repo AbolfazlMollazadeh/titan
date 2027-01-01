@@ -179,6 +179,17 @@ fn print_status(t: &Value) {
     if let Some(x) = s["express"].as_str() {
         field("Express lane", x);
     }
+    // FUSION: each way between the servers, as seen from here.
+    for (i, p) in s["active"]["paths"]["list"].as_array().into_iter().flatten().enumerate() {
+        let mut what = format!("{:<5} {}", p["name"].as_str().unwrap_or("?"), p["state"].as_str().unwrap_or("?"));
+        if let Some(r) = p["rtt_ms"].as_f64() {
+            what += &format!(", {r:.1} ms");
+        }
+        if p["state"] != "down" && p["loss"].as_f64().is_some_and(|l| l > 0.0) {
+            what += &format!(", {} % lost", p["loss"]);
+        }
+        field(if i == 0 { "Paths" } else { "" }, what);
+    }
     let n = |k: &str| c[k].as_u64().unwrap_or(0);
     field("Received", human(n("rx_bytes") as f64));
     field("Sent", human(n("tx_bytes") as f64));

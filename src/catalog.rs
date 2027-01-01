@@ -235,6 +235,14 @@ pub const SHAPES: [Method; 10] = [
     shape(25, "ip.hip", "HIP", Transport::Hip, "Header of the Host Identity Protocol, IP protocol 139."),
     shape(26, "ip.mpls", "MPLS-in-IP", Transport::Mpls, "One MPLS label in IP, IP protocol 137. Small."),
 ];
+/// Several of them at the same time.
+pub const FUSION: Method = shape(
+    27,
+    "ip.fusion",
+    "TITAN FUSION",
+    Transport::Fusion,
+    "ESP, AH, GRE, L2TP and ICMP at the same time: when one is blocked or loses packets, the others carry on.",
+);
 const fn shape(slot: u8, id: &'static str, name: &'static str, transport: Transport, summary: &'static str) -> Method {
     Method {
         slot,
@@ -252,7 +260,7 @@ const fn shape(slot: u8, id: &'static str, name: &'static str, transport: Transp
 
 /// Everything that can be made and tested.
 pub fn all() -> impl Iterator<Item = &'static Method> {
-    METHODS.iter().chain([&SPOOF]).chain(&SHAPES).chain(&VIP)
+    METHODS.iter().chain([&SPOOF]).chain(&SHAPES).chain([&FUSION]).chain(&VIP)
 }
 
 /// Why there is no WebSocket without TLS.
@@ -393,7 +401,7 @@ mod tests {
         // No place of an older method moved, and every place is taken once.
         let mut slots: Vec<_> = all().map(|m| m.slot).collect();
         slots.sort_unstable();
-        assert_eq!(slots, (1..=26).collect::<Vec<_>>());
+        assert_eq!(slots, (1..=27).collect::<Vec<_>>());
     }
     #[test]
     fn shapes_are_direct_methods_without_a_port() {
@@ -406,6 +414,14 @@ mod tests {
             assert_eq!(crate::options::protocol(t), t.shape().map(crate::plane::shape::Shape::protocol));
             assert_eq!((Method::find(m.id).unwrap(), Method::find(t.name()).unwrap()), (m, m));
         }
+    }
+    #[test]
+    fn fusion_is_a_direct_method_without_a_port() {
+        let t = Transport::Fusion;
+        assert!(t.is_direct() && t.is_plane() && t.has_session() && t.paired() && t.numbered() && !t.is_vip());
+        assert!(!t.holds(true) && !t.holds(false) && !t.single() && t.usual_port() == Some(51820));
+        assert!(FUSION.encrypted() && creatable(t).is_ok() && crate::options::protocol(t).is_none());
+        assert_eq!(Method::find("fusion").unwrap().id, "ip.fusion");
     }
     #[test]
     fn raw_tcp_is_not_reverse_tcp() {

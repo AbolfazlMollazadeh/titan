@@ -245,7 +245,7 @@ pub async fn prepare(t: &Tunnel, d: &Direct, st: &Status) -> Result<Prepared, St
         local: (d.local.is_some()
             || !t.options.pool.is_empty()
             || t.transport.is_vip()
-            || t.transport.shape().is_some()
+            || t.transport.carried()
             || t.transport == Transport::Spoof)
             .then_some(local),
         remote: d.remote,
@@ -674,7 +674,7 @@ async fn carry(
         st.log(format!("SOCKS5 proxy {} relays through {}", s.proxy, r.at));
         relay = Some(r);
     }
-    let (l, rx) = Peer::new(fixed, st.clone());
+    let (l, rx) = Peer::over(fixed, st.clone(), t.transport == Transport::Fusion);
     let _ = link.set(l.clone());
     let vip = t.transport.is_vip();
     let identity =
@@ -706,6 +706,7 @@ async fn carry(
             Transport::Udplite => b'V',
             Transport::Hip => b'H',
             Transport::Mpls => b'M',
+            Transport::Fusion => b'F',
             _ => b'U',
         },
         mtu: mtu as u16,

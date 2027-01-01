@@ -26,6 +26,8 @@ pub const LOST: u8 = 3;
 pub const DATA: u8 = 4;
 /// Repairs lost packets of its lane, see `fec`. Only for an end that has said it knows them.
 pub const PARITY: u8 = 5;
+/// Says what arrived on each path of FUSION. In a lane of its own, the last one.
+pub const PROBE: u8 = 6;
 const MAC: usize = 16;
 /// Most sending workers of one end.
 pub const LANES: usize = 128;
@@ -287,7 +289,7 @@ impl Session {
     }
     /// Data packets the other end has sent, and those that arrived.
     pub fn tally(&self) -> (u64, u64) {
-        self.seen[..LANES].iter().fold((0, 0), |(a, b), w| {
+        self.seen[..LANES - 1].iter().fold((0, 0), |(a, b), w| {
             let w = w.lock().unwrap_or_else(PoisonError::into_inner);
             (a + w.top, b + w.got)
         })

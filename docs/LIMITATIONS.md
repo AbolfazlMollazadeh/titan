@@ -1,4 +1,4 @@
-# Known limitations of 0.1.20
+# Known limitations of 0.1.21
 
 **Experimental, not a production release.** All results come from network emulation and virtual
 machines, none from a real line between two countries.
@@ -38,6 +38,9 @@ VIP and IP tunnels
   the Noise protocol, not by IKE, so a router or strongSwan cannot be the other end.
 * AH, EtherIP, L2TP, 6in4, SCTP, DCCP, IPComp, UDP-Lite, HIP and MPLS-in-IP carry TITAN's own sealed packets behind a header of that protocol. Tested in the lab only; whether a real line lets them
   through is unknown until `titan conntest` has run on it. Many providers and most NAT routers drop them. They hide nothing: a line that looks closely can tell them from the real protocol. *Compare* and *Find the best tunnel* leave them out unless chosen by name.
+* TITAN FUSION was tested in the lab only, with real delays and with paths blocked and lossy, not yet on a line that filters. When a path with much traffic on it is blocked, what was sent on it until the other server
+  noticed is lost: a tenth to half a second, which TCP sends again. It needs IPv4 and no NAT between the servers, and it does not make a line faster than it is. Who looks at the line sees five protocols between two
+  servers; if all five are blocked, or the address of a server is, it stops like any other. Next to a kernel ESP tunnel between the same two servers it works, tested on Linux 6.8.
 * The protocol scan says whether a number passes for half a minute, not whether it stays so, and not at what speed.
 * TITAN UDP, Raw TCP and ICMP run in TITAN. TITAN UDP encrypts every packet and needs far more processor time than GRE or IPIP.
 * GRE, IPIP and ICMP are not encrypted and do not prove who the other end is. ICMP packets carry a checksum against damage and mixed-up tunnels, not against an attacker.

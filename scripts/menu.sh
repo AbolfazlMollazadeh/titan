@@ -140,7 +140,7 @@ code_of() { local x="1|$1"; printf '%s|%s' "$x" "$(printf '%s' "$x" | cksum | cu
 make_tunnel() {
   local tr=${1:-} port='' fwd remote=${2:-} s1='' s2='' ip out name tok kind=direct method='' mode='' modelabel='' ZLABEL=Back
   echo; echo "  ${B}IRAN server${Z} ${D}- you get a code at the end; paste it on the foreign server.${Z}"
-  [[ -n $tr ]] || choose 'Direct   - ESP, TITAN UDP, Raw TCP, ICMP, GRE, IPIP, AH, L2TP, SCTP and more' \
+  [[ -n $tr ]] || choose 'Direct   - ESP, TITAN FUSION, TITAN UDP, Raw TCP, ICMP, GRE, IPIP, AH, L2TP, SCTP and more' \
          'Reverse  - TCP, WS, HEKATON (the foreign server calls Iran)' \
          'VIP      - ICMP, GRE, TCP, UDP, IPIP, Bare IP, encrypted by TITAN' \
          'Spoof    - forged source address'
@@ -152,8 +152,10 @@ make_tunnel() {
   fi
   case $c in
     0) return;;
-    1) ids=(ip.esp ip.udp ip.rawtcp ip.icmp ip.gre ip.ipip ip.ah ip.etherip ip.l2tp ip.6in4 ip.sctp ip.dccp ip.ipcomp ip.udplite ip.hip ip.mpls)
-       labels=('ESP       - encrypted by the kernel, needs no open port' 'TITAN UDP - encrypted, one UDP port' \
+    1) ids=(ip.esp ip.fusion ip.udp ip.rawtcp ip.icmp ip.gre ip.ipip ip.ah ip.etherip ip.l2tp ip.6in4 ip.sctp ip.dccp ip.ipcomp ip.udplite ip.hip ip.mpls)
+       labels=('ESP       - encrypted by the kernel, needs no open port' \
+               'FUSION    - ESP, AH, GRE, L2TP and ICMP at once; if one is blocked, the others go on' \
+               'TITAN UDP - encrypted, one UDP port' \
                'Raw TCP   - encrypted, where UDP is blocked' 'ICMP      - inside ping, not encrypted' \
                'GRE       - not encrypted' 'IPIP      - not encrypted' \
                'AH        - header of IPsec AH, protocol 51, encrypted' \
@@ -198,7 +200,7 @@ make_tunnel() {
   # Protocols without a port of their own (ICMP, GRE, IPIP) get none, as in the panel.
   case $tr in
     # Those with only a number to tell tunnels apart choose a free one by themselves.
-    ip.icmp|ip.gre|ip.ipip|ip.ah|ip.etherip|ip.l2tp|ip.6in4|ip.sctp|ip.dccp|ip.ipcomp|ip.udplite|ip.hip|ip.mpls) port='';;
+    ip.icmp|ip.gre|ip.ipip|ip.fusion|ip.ah|ip.etherip|ip.l2tp|ip.6in4|ip.sctp|ip.dccp|ip.ipcomp|ip.udplite|ip.hip|ip.mpls) port='';;
     reverse.*) ask_tunnel_port 7000 port || return; a+=(--port "$port");;
     *) ask_tunnel_port 51820 port || return; a+=(--port "$port");;
   esac

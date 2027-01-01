@@ -633,7 +633,7 @@ impl Options {
         }
         if self.error_correction != Correction::default()
             && !matches!(k, Transport::Udp | Transport::Spoof)
-            && k.shape().is_none()
+            && !k.carried()
             && !k.is_vip()
         {
             return Err(format!(

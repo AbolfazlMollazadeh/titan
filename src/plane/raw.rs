@@ -494,6 +494,7 @@ impl Shared {
         const LDB: u16 = 0x50;
         const JEQ: u16 = 0x15;
         const MOD: u16 = 0x94;
+        const AND: u16 = 0x54;
         const RET: u16 = 6;
         if let Kind::Spoof { method, .. } = self.kind {
             // The shape is ours and the source is one of the forged addresses of the
@@ -551,7 +552,7 @@ impl Shared {
         };
         // Every check that fails leads to the last line but one.
         let mut v = vec![(X_IP, 0, 0, 0)];
-        let total = 1 + 2 * ident.len() + 5 + 2;
+        let total = 1 + 2 * ident.len() + 7 + 2;
         let drop = |at: usize| (total - 2 - at - 1) as u8;
         for (op, at, want) in ident {
             v.push((op, 0, 0, at));
@@ -559,8 +560,11 @@ impl Shared {
         }
         v.push((LDB, 0, 0, front));
         // Anything but data is for worker 0.
-        v.push((JEQ, 0, if i == 0 { drop(v.len()) + 1 } else { drop(v.len()) }, u32::from(DATA)));
+        v.push((JEQ, 1, 0, u32::from(DATA)));
+        v.push((JEQ, 0, if i == 0 { drop(v.len()) + 1 } else { drop(v.len()) }, u32::from(PARITY)));
         v.push((LDB, 0, 0, front + 1));
+        // Parity goes where its lane goes.
+        v.push((AND, 0, 0, session::LANES as u32 - 1));
         v.push((MOD, 0, 0, n));
         v.push((JEQ, 1, 0, i));
         v.push((RET, 0, 0, 0));
@@ -700,6 +704,7 @@ mod tests {
                 }
                 0x15 => i += usize::from(if a == k { jt } else { jf }),
                 0x94 => a %= k,
+                0x54 => a &= k,
                 6 => return k != 0,
                 _ => panic!("{op:#x}"),
             }
@@ -708,7 +713,7 @@ mod tests {
     #[test]
     fn every_profile_reaches_its_worker_and_nobody_else() {
         let first = [Kind::Icmp { ty: 8, code: 0 }, Kind::Ipip, Kind::Tcp, Kind::Gre, Kind::Bip];
-        for ty in first.into_iter().chain(Shape::ALL.map(Kind::Shape)) {
+        for ty in first.into_iter().chain(Shape::ALL.map(Kind::Shape)).chain([Kind::Shape(Shape::Esp)]) {
             let (c, s) = (end(ty, true), end(ty, false));
             for lane in 0..8u8 {
                 let p = wire(&c, &s, &[DATA, lane, 0, 0, 1, 2, 3]);
@@ -716,6 +721,9 @@ mod tests {
                 assert_eq!((from.ip(), p[at], p[at + 1]), (c.local.into(), DATA, lane));
                 for i in 0..4 {
                     assert_eq!(run(&s.filter(i, 4), &p), i == u32::from(lane) % 4, "{ty:?} lane {lane} worker {i}");
+                    // The parity of a lane, also if the number of workers does not divide that of lanes.
+                    let q = wire(&c, &s, &[PARITY, lane | 0x80, 0, 0, 1, 2, 3]);
+                    assert_eq!(run(&s.filter(i, 5), &q), i == u32::from(lane) % 5, "{ty:?} parity {lane} worker {i}");
                 }
                 // Where the header says nothing of the direction, the keys do.
                 let silent = |s: Shape| s.word(true, 1) == s.word(false, 1);

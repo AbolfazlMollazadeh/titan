@@ -98,10 +98,10 @@ if stage == "balance":
     n, d = c.post(f"balancers/{bal()['id']}/delete"); ok("deleted", n == 200 and until(lambda: not state()["balancers"]), d); ok("its port is closed", not user("tcp", "10.70.0.2", 8600)[0])
     for x in ("one", "two"): c.post(f"tunnels/{x}@{I2}/delete")
 if stage == "compare":
-    CAN = {"udp", "icmp", "tcp", "wss", "hekaton", "rawtcp", "vipicmp", "vipipip", "vipudp", "viptcp", "vipgre", "vipbip"}
+    CAN = {"udp", "icmp", "tcp", "wss", "hekaton", "rawtcp", "vipicmp", "vipipip", "vipudp", "viptcp", "vipgre", "vipbip", "fusion"}
     n, d = c.post("tunnels", {"iran": I2, "node": F1, "transport": "icmp", "name": "inuse", "ports": ["8070=443/tcp"]}); K = f"inuse@{I2}"; ok("a tunnel in use beside the test", n == 200, d); until(lambda: tun(K) and tun(K)["state"] == "connected")
     n, d = c.post("compare", {"iran": I2, "node": F1, "dry": True}); nine = [t["id"] for t in d["transports"]]
-    ok("every method is listed, in order", nine == ["ip.udp", "ip.esp", "ip.ipip", "ip.gre", "ip.rawtcp", "ip.icmp", "reverse.tcp", "reverse.ws", "reverse.hekaton", "ip.spoof", "ip.ah", "ip.etherip", "ip.l2tp", "ip.6in4", "ip.sctp", "ip.dccp", "ip.ipcomp", "ip.udplite", "ip.hip", "ip.mpls", "vip.udp", "vip.tcp", "vip.icmp", "vip.gre", "vip.ipip", "vip.bip"] and all(t["status"] == "waiting" or t["reason"] for t in d["transports"]), nine); ok("the duration is known before, and there is no byte limit", d["plan"]["seconds"] > 0 and not {"bytes", "limit"} & set(d["plan"]), d["plan"])
+    ok("every method is listed, in order", nine == ["ip.udp", "ip.esp", "ip.ipip", "ip.gre", "ip.rawtcp", "ip.icmp", "reverse.tcp", "reverse.ws", "reverse.hekaton", "ip.spoof", "ip.ah", "ip.etherip", "ip.l2tp", "ip.6in4", "ip.sctp", "ip.dccp", "ip.ipcomp", "ip.udplite", "ip.hip", "ip.mpls", "ip.fusion", "vip.udp", "vip.tcp", "vip.icmp", "vip.gre", "vip.ipip", "vip.bip"] and all(t["status"] == "waiting" or t["reason"] for t in d["transports"]), nine); ok("the duration is known before, and there is no byte limit", d["plan"]["seconds"] > 0 and not {"bytes", "limit"} & set(d["plan"]), d["plan"])
     ok("a dry run starts nothing", state()["job"] is None)
     L = {x: links(x) for x in ("i2", "f1")}; routes = run("i2", "ip", "route").stdout
     n, d = c.post("compare", {"iran": I2, "node": F1, "seconds": 2}); ok("the comparison starts", n == 200, d)

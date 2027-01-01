@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.21 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **TITAN FUSION**, a new Direct method: one tunnel that uses ESP, AH, GRE, L2TP and ICMP at the
+  same time. Both servers send small probes on every path and tell each other what arrived. A path
+  that is blocked, also in one direction only, is left within a fraction of a second and used
+  again when it is back; the tunnel stays connected as long as one of the five passes.
+    * Every connection keeps to one path, so that its packets stay in order; different
+      connections use different paths. A path that is more than 15 ms slower than the best, or
+      that loses more than the others, is kept in reserve.
+    * Parity packets travel on another path than the packets they repair. When there is little
+      traffic every packet has one, and small packets of UDP (calls, games) are sent twice.
+    * `titan status NAME` and the panel show each path: in use, ready, resting or down.
+    * In the menu: *Make a tunnel*, *Direct*, **2**. In the panel: *Direct*, *TITAN FUSION*. The
+      number behind the other methods of the menu went up by one. Both servers need 0.1.21.
+    * Keys and encryption are those of TITAN UDP. It is not a disguise, and it does not add up the
+      speed of the five protocols: they share one line.
+
 ## 0.1.20 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **Protocol scan**, in the menu under entry **0** and as `titan protoscan PEER_IP`: run on both

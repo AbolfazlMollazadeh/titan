@@ -977,11 +977,16 @@ function overviewTab(t, away) {
     h("section", { class: "card nc", "aria-label": "Details", "data-key": "details" }, h("button", { type: "button", class: "nch rh", "aria-expanded": String(open.has("td")), onclick: () => toggle("td") }, h("h2", { class: "grow" }, "Details"), chev()), within("td", () => h("div", { class: "ncb" }, h("div", { class: "kvs" }, kv([
       ["Received", size(t.rx)], ["Sent", size(t.tx)], !away && ["Interruptions", `${n(t.disconnects)}${t.last_outage_ms != null ? `, last one ${span(t.last_outage_ms / 1000)}` : ""}`],
       t.direct && c.rx_packets != null && ["Packets received, Iran / foreign", two(c.rx_packets, f?.rx_packets)], t.direct && c.rx_packets != null && ["Packets sent, Iran / foreign", two(c.tx_packets, f?.tx_packets)], t.direct && ["Packets per second, in / out", PPS.get(t.id)?.now && on ? PPS.get(t.id).now.map(x => num0(x)).join(" / ") : null], t.direct && PPS.get(t.id)?.top && ["Highest while this page is open", PPS.get(t.id).top.map(x => num0(x)).join(" / ")], c.dropped != null && ["Dropped, Iran / foreign", two(n(c.dropped) + n(c.rx_dropped) + n(c.tx_dropped), n(f?.dropped) + n(f?.rx_dropped) + n(f?.tx_dropped))],
-      fecWord(t) && ["Error correction", fecWord(t)], t.direct && ["Interface", t.interface && `${t.interface}, MTU ${t.mtu ?? "?"}`], t.direct && t.address && ["Inside", mono(`${t.address} – ${t.peer_address}`)],
+      fecWord(t) && ["Error correction", fecWord(t)], pathWord(t) && ["Paths", pathWord(t)], t.direct && ["Interface", t.interface && `${t.interface}, MTU ${t.mtu ?? "?"}`], t.direct && t.address && ["Inside", mono(`${t.address} – ${t.peer_address}`)],
       !t.direct && !away && ["Speed control, Iran", control(t.control)], !t.direct && t.far && ["Speed control, foreign", control(t.far.control)], hek && ["Fast lane", t.express],
       ["Encryption", vipSeal(t) || SEAL[methodOf(t.transport)?.security] || (t.encrypted ? t.transport === "wireguard" ? "WireGuard" : "TLS 1.3" : "None")], [t.direct && isVip(methodOf(t.transport)) ? "Made for" : "Mode", modeName(t)], t.far && ["Foreign end", (STATE[t.far.phase] || STATE[t.far.state] || ["", t.far.state])[1]], t.sampled && ["Last sample", stamp(t.sampled)]])),
       !away && h("label", { class: "swl", style: { "margin-top": "12px" } }, h("span", {}, "Starts with the server", h("small", {}, `${t.state === "stopped" ? "It is stopped now" : "It runs now"}; this decides what happens after a restart of the server.`)), sw(t.enabled, "Starts with the server", e => act(e.currentTarget, () => api(at(t, "boot"), { on: !t.enabled }), "Saved")))))),
   ];
+}
+/// FUSION: each way between the servers.
+function pathWord(t) {
+  const l = t.active?.paths?.list; if (!l) return null;
+  return l.map(p => `${p.name} ${p.state}${p.rtt_ms != null ? ` ${fix(p.rtt_ms, 0)} ms` : ""}${p.state !== "down" && p.loss > 0 ? ` (${p.loss}% lost)` : ""}`).join(", ");
 }
 /// What the repair of lost packets does now: what this end adds, and what gets lost without it.
 function fecWord(t) {

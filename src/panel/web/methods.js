@@ -18,7 +18,7 @@ const FAMILY = {
   vip: ["VIP", "One TITAN engine, six ways through a network. Repairs lost packets."],
 };
 /// TITAN UDP behind the header of another IP protocol: the same settings.
-const SHAPED = ["ah", "etherip", "l2tp", "6in4", "sctp", "dccp", "ipcomp", "udplite", "hip", "mpls"];
+const SHAPED = ["ah", "etherip", "l2tp", "6in4", "sctp", "dccp", "ipcomp", "udplite", "hip", "mpls", "fusion"];
 const twoNumbers = m => String(m.slot).padStart(2, "0");
 const sealWord = m => m.encrypted ? "Encrypted" : m.security === "unknown" ? "Not available" : "Not encrypted";
 const SEAL = { "noise-ikpsk2-vip": "Noise handshake and the chosen cipher; keys renewed", "noise-ikpsk2-aes256gcm": "AES-256-GCM, keys made for this tunnel and renewed", "esp-aes256gcm": "IPsec ESP with AES-256-GCM, keys renewed", "tls1.3-pinned": "TLS 1.3, both certificates pinned", none: "None: use encrypted services inside" };

@@ -19,7 +19,7 @@ m() { local n=$1; shift; TITAN_RUN=$W/$n/run TITAN_CONFIG=$W/$n/etc TITAN_BIN=$B
 import sys,os; sys.path.insert(0,'$HERE'); import menu
 print(menu.session(dict(os.environ), $1, 60))"; }
 S='Select a number: '; f=${M%.*} i=${M#*.}
-TP="('Tunnel port',''),"; case $M in direct.[4-9]|direct.1?) TP=;; esac
+TP="('Tunnel port',''),"; case $M in direct.2|direct.[5-9]|direct.1?) TP=;; esac
 case $f in
   direct)  Q="('$S','1'),('$S','$i'),('$S',''),$TP('IP of the FOREIGN','192.0.2.2')";;
   reverse) Q="('$S','2'),('$S','$i'),('$S',''),$TP";;

@@ -6,7 +6,7 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::mem::size_of;
-use std::os::fd::{AsFd, AsRawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use tokio::io::unix::AsyncFd;
 
@@ -419,6 +419,15 @@ pub fn wait_either(a: &impl AsFd, b: &impl AsFd, write: bool, ms: i32) -> bool {
     // SAFETY: the array holds two live entries.
     unsafe { libc::poll(p.as_mut_ptr(), 2, ms) };
     p[1].revents != 0
+}
+/// Wait until one of several descriptors or `stop` has something to read, or the time is over.
+/// Says whether `stop` has.
+pub fn wait_any<'a>(all: impl Iterator<Item = BorrowedFd<'a>>, stop: &impl AsFd, ms: i32) -> bool {
+    let one = |fd: BorrowedFd<'_>| libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let mut p: Vec<_> = std::iter::once(one(stop.as_fd())).chain(all.map(one)).collect();
+    // SAFETY: the vector holds that many live entries.
+    unsafe { libc::poll(p.as_mut_ptr(), p.len() as libc::nfds_t, ms) };
+    p[0].revents != 0
 }
 /// Until something can be written, or the time is over.
 pub fn wait_write(fd: &impl AsFd, ms: i32) {

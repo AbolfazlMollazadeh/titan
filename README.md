@@ -56,6 +56,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 |---|---|---|
 | **Reverse**: سرور خارج به ایران وصل می‌شود | TCP، WS، HEKATON | دارد، TLS 1.3 دوطرفه |
 | **Direct**: هر دو سرور به هم دسترسی دارند | TITAN UDP، Raw TCP، ESP، Spoof | دارد، AES-256-GCM |
+| | **TITAN FUSION**: هم‌زمان روی ESP، AH، GRE، L2TP و ICMP؛ اگر یکی بسته شود بقیه ادامه می‌دهند | دارد، AES-256-GCM |
 | | AH، EtherIP، L2TP، 6in4، SCTP، DCCP، IPComp، UDP-Lite، HIP، MPLS-in-IP (بسته‌های TITAN UDP پشت هدر همان پروتکل) | دارد، AES-256-GCM |
 | | IPIP، GRE، ICMP | **ندارد** |
 | **VIP**: یک موتور با شش شکل بسته | UDP، TCP، ICMP، GRE، IPIP، Bare IP | دارد، با الگوریتم انتخابی؛ قابل خاموش‌کردن |
@@ -94,8 +95,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/mai
 <div dir="ltr">
 
 ```bash
-sha256sum -c TITAN-v0.1.20-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.20-linux-amd64.tar.gz
-cd TITAN-v0.1.20-linux-amd64 && sudo ./install.sh iran
+sha256sum -c TITAN-v0.1.21-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.21-linux-amd64.tar.gz
+cd TITAN-v0.1.21-linux-amd64 && sudo ./install.sh iran
 ```
 
 </div>
@@ -136,7 +137,7 @@ titan uninstall                    # asks first / اول می‌پرسد
 
 <div dir="rtl">
 
-با فایل دستی: `titan update TITAN-v0.1.20-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
+با فایل دستی: `titan update TITAN-v0.1.21-linux-amd64.tar.gz` در حالی که `.sha256` کنارش باشد.
 
 فایل بکاپ کلیدهای خصوصی دارد؛ آن را به کسی ندهید.
 
@@ -190,6 +191,7 @@ TITAN carries the ports of a server in Iran through a tunnel to a foreign server
 | **Reverse**: the foreign server calls Iran | TCP, WS, HEKATON | TITAN | Yes, mutual TLS 1.3 |
 | **Direct**: both servers reach each other | TITAN UDP, Raw TCP, Spoof | TITAN | Yes, Noise and AES-256-GCM |
 | | ESP | Linux kernel | Yes, IPsec with AES-256-GCM |
+| | **TITAN FUSION**: ESP, AH, GRE, L2TP and ICMP at the same time; when one is blocked, the others carry on | TITAN | Yes, Noise and AES-256-GCM |
 | | AH, EtherIP, L2TP, 6in4, SCTP, DCCP, IPComp, UDP-Lite, HIP, MPLS-in-IP: TITAN UDP's sealed packets behind the header of that IP protocol | TITAN | Yes, Noise and AES-256-GCM |
 | | IPIP, GRE, ICMP | kernel, kernel, TITAN | **No** |
 | **VIP**: one engine, six packet profiles | UDP, TCP, ICMP, GRE, IPIP, Bare IP | TITAN | Yes, cipher of your choice; can be switched off |
@@ -222,8 +224,8 @@ At the end it shows the address of the panel. **Save the password; it is not sho
 Get the two files for your processor (`amd64` or `arm64`) from the [download page](https://github.com/AbolfazlMollazadeh/titan/releases/latest) elsewhere, copy them next to each other to the server, then:
 
 ```bash
-sha256sum -c TITAN-v0.1.20-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.20-linux-amd64.tar.gz
-cd TITAN-v0.1.20-linux-amd64 && sudo ./install.sh iran
+sha256sum -c TITAN-v0.1.21-linux-amd64.tar.gz.sha256 && tar xzf TITAN-v0.1.21-linux-amd64.tar.gz
+cd TITAN-v0.1.21-linux-amd64 && sudo ./install.sh iran
 ```
 
 Nothing is downloaded this way.
@@ -261,7 +263,7 @@ titan update --rollback            # back to the version before
 titan uninstall                    # asks first
 ```
 
-By hand: `titan update TITAN-v0.1.20-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
+By hand: `titan update TITAN-v0.1.21-linux-amd64.tar.gz` with the `.sha256` file next to it. A backup holds private keys: keep it to yourself.
 
 Details: [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md)
 

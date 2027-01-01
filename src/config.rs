@@ -78,6 +78,8 @@ pub enum Transport {
     Udplite,
     Hip,
     Mpls,
+    /// TITAN UDP's sealed packets over ESP, AH, GRE, L2TP and ICMP at the same time.
+    Fusion,
 }
 impl Transport {
     /// The header its packets take, for those that are nothing but TITAN UDP behind one.
@@ -96,11 +98,15 @@ impl Transport {
             _ => return None,
         })
     }
+    /// TITAN UDP's sealed packets straight on IP, behind one header or several.
+    pub fn carried(self) -> bool {
+        self.shape().is_some() || self == Self::Fusion
+    }
     /// Has no port, but a number that tells tunnels between the same servers apart.
     pub fn numbered(self) -> bool {
-        self.shape().is_some() || self.is_vip() && !self.holds(true) && !self.holds(false)
+        self.carried() || self.is_vip() && !self.holds(true) && !self.holds(false)
     }
-    pub const ALL: [(Transport, &'static str); 41] = [
+    pub const ALL: [(Transport, &'static str); 42] = [
         (Transport::Gre, "gre"),
         (Transport::Gre6, "gre6"),
         (Transport::Ipip, "ipip"),
@@ -142,6 +148,7 @@ impl Transport {
         (Transport::Udplite, "udplite"),
         (Transport::Hip, "hip"),
         (Transport::Mpls, "mpls"),
+        (Transport::Fusion, "fusion"),
     ];
     pub fn name(self) -> &'static str {
         Self::ALL.iter().find(|(t, _)| *t == self).map_or("?", |(_, n)| n)
@@ -166,11 +173,11 @@ impl Transport {
     }
     /// Its packets pass through TITAN's workers.
     pub fn is_plane(self) -> bool {
-        self.is_vip() || self.shape().is_some() || matches!(self, Self::Udp | Self::Rawtcp | Self::Icmp | Self::Spoof)
+        self.is_vip() || self.carried() || matches!(self, Self::Udp | Self::Rawtcp | Self::Icmp | Self::Spoof)
     }
     /// The two ends prove to each other who they are.
     pub fn has_session(self) -> bool {
-        self.is_vip() || self.shape().is_some() || matches!(self, Self::Udp | Self::Rawtcp | Self::Esp | Self::Spoof)
+        self.is_vip() || self.carried() || matches!(self, Self::Udp | Self::Rawtcp | Self::Esp | Self::Spoof)
     }
     /// Links wait ready and carry one user connection each.
     pub fn pooled(self) -> bool {
@@ -187,7 +194,7 @@ impl Transport {
     /// Direct, but with keys that one end makes for both.
     pub fn paired(self) -> bool {
         self.is_vip()
-            || self.shape().is_some()
+            || self.carried()
             || matches!(self, Self::Wireguard | Self::Udp | Self::Esp | Self::Rawtcp | Self::Spoof)
     }
     /// Direct: whether its port is one of this protocol. Profiles without ports use the
@@ -195,7 +202,7 @@ impl Transport {
     pub fn holds(self, udp: bool) -> bool {
         match self {
             Self::Rawtcp | Self::VipTcp => !udp,
-            _ => udp && self.paired() && self.shape().is_none() && (!self.is_vip() || self == Self::VipUdp),
+            _ => udp && self.paired() && !self.carried() && (!self.is_vip() || self == Self::VipUdp),
         }
     }
     /// Has a port that can be chosen: of the tunnel, or of its key exchange.
@@ -214,8 +221,7 @@ impl Transport {
     /// The port a direct tunnel gets when none is chosen.
     pub fn usual_port(self) -> Option<u16> {
         self.udp_port()
-            .or((self.is_vip() || self.shape().is_some() || matches!(self, Self::Rawtcp | Self::Spoof))
-                .then_some(51820))
+            .or((self.is_vip() || self.carried() || matches!(self, Self::Rawtcp | Self::Spoof)).then_some(51820))
     }
     pub fn is_quic(self) -> bool {
         matches!(self, Self::Raptor | Self::Quic)
@@ -245,7 +251,7 @@ impl Transport {
     /// Works, but has seen less use than the others.
     pub fn experimental(self) -> bool {
         self.is_vip()
-            || self.shape().is_some()
+            || self.carried()
             || matches!(
                 self,
                 Self::Hekaton
@@ -285,6 +291,8 @@ impl Transport {
             Self::VipIpip | Self::VipBip => 20 + 4 + 32,
             Self::VipTcp => 20 + 20 + 32,
             Self::VipGre => 20 + 8 + 32,
+            // The longest of its headers is that of AH.
+            Self::Fusion => 20 + Shape::Ah.front() as u32 + 32,
             // IP, TCP with timestamps, length, and what TITAN UDP adds.
             Self::Rawtcp => 20 + 32 + 2 + 32,
             // Outer header, SPI and number, explicit nonce, up to 5 bytes of trailer, check value.

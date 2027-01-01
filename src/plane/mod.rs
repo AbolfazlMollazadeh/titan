@@ -6,6 +6,7 @@
 //! Threads sleep in `poll`; with busy polling they look again for a while before.
 pub mod esp;
 pub mod fec;
+pub mod fusion;
 pub mod offload;
 pub mod raw;
 pub mod session;
@@ -19,13 +20,15 @@ use crate::ping::checksum;
 use crate::status::{Level, Status, now};
 use crate::sys::{self, Queue};
 use fec::{Decoder, Encoder, More, Plan};
+use fusion::Fusion;
 use offload::{Joiner, VNET, split};
 use quinn_udp::{RecvMeta, Transmit, UdpSocketState};
 use serde::Serialize;
-use session::{DATA, HEAD, HELLO, Identity, LOST, Offer, PARITY, Pending, REPLY, Session, TAG};
+use session::{DATA, HEAD, HELLO, Identity, LOST, Offer, PARITY, PROBE, Pending, REPLY, Session, TAG};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::io::{self, IoSlice, IoSliceMut, Read, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -165,6 +168,8 @@ pub struct Link {
     decoders: Vec<Mutex<Decoder>>,
     /// The connections inside take loss well.
     light: AtomicBool,
+    /// Packets may come twice, by two paths, and parity by another one than its packets.
+    twice: bool,
     control: mpsc::Sender<(SocketAddr, Option<IpAddr>, Vec<u8>)>,
     pub st: Arc<Status>,
 }
@@ -179,6 +184,10 @@ type Messages = mpsc::Receiver<(SocketAddr, Option<IpAddr>, Vec<u8>)>;
 
 impl Link {
     pub fn new(fixed: Option<IpAddr>, st: Arc<Status>) -> (Arc<Self>, Messages) {
+        Self::over(fixed, st, false)
+    }
+    /// `twice`: several paths, see `fusion`.
+    pub fn over(fixed: Option<IpAddr>, st: Arc<Status>, twice: bool) -> (Arc<Self>, Messages) {
         let (control, rx) = mpsc::channel(32);
         let l = Self {
             sessions: RwLock::default(),
@@ -192,8 +201,11 @@ impl Link {
             hinted: AtomicU64::new(0),
             missing: AtomicU8::new(0),
             missed: AtomicU8::new(0),
-            decoders: (0..session::LANES).map(|_| Mutex::default()).collect(),
+            decoders: (0..session::LANES)
+                .map(|_| if twice { Mutex::new(Decoder::apart()) } else { Mutex::default() })
+                .collect(),
             light: AtomicBool::new(false),
+            twice,
             control,
             st,
         };
@@ -255,7 +267,12 @@ impl Link {
     fn release(&self, wait: Duration, more: &mut More) -> bool {
         let (mut lanes, mut waits) = (more.lanes, false);
         while lanes != 0 {
-            waits |= self.lane(lanes.trailing_zeros() as u8, |d| {
+            let lane = lanes.trailing_zeros() as u8;
+            waits |= self.lane(lane, |d| {
+                if self.twice {
+                    let s = read(&self.sessions).iter().find(|s| s.local == d.session()).cloned();
+                    d.late(None, wait, |k| s.as_ref().is_some_and(|s| s.repaired(lane, k)), more);
+                }
                 d.release(wait, more);
                 d.holds()
             });
@@ -279,7 +296,7 @@ impl Link {
         more: &mut More,
     ) -> Option<(usize, usize)> {
         match *p.first()? {
-            kind @ (DATA | PARITY) if p.len() >= HEAD + TAG => {
+            kind @ (DATA | PARITY | PROBE) if p.len() >= HEAD + TAG => {
                 let id = u32::from_be_bytes([p[4], p[5], p[6], p[7]]);
                 let Some(s) = all.iter().find(|s| s.local == id) else {
                     // The peer still uses a session of before a restart. Only the address that
@@ -295,6 +312,9 @@ impl Link {
                     return None;
                 }
                 let Some(n) = s.open(p) else {
+                    if self.twice {
+                        return None; // nearly always the second copy
+                    }
                     self.st.counters.auth_failures.fetch_add(1, Relaxed);
                     return None;
                 };
@@ -304,8 +324,12 @@ impl Link {
                 }
                 self.heard.store(self.clock(), Relaxed);
                 let k = u64::from_be_bytes(std::array::from_fn(|i| p[8 + i]));
+                if kind == PROBE {
+                    return Some((HEAD, n));
+                }
                 if kind == PARITY {
                     let lane = p[1] - session::LANES as u8;
+                    more.lanes |= if self.twice { 1 << lane } else { 0 };
                     let take = |k| s.repaired(lane, k);
                     self.lane(lane, |d| d.parity(id, k, (p[2], p[3]), &p[HEAD..HEAD + n], take, more));
                     return None;
@@ -314,9 +338,20 @@ impl Link {
                 if p[2] != 0 && p[2] != self.missed.load(Relaxed) {
                     self.missed.store(p[2], Relaxed);
                 }
-                if p[3] != 0 {
+                // With several paths also those that nothing repairs have their place.
+                if p[3] != 0 || self.twice {
                     more.lanes |= 1 << p[1];
+                    let place = more.at.len();
                     let turn = self.lane(p[1], |d| d.arrive(id, k, &p[HEAD..HEAD + n], more));
+                    if self.twice && turn {
+                        // It goes before what was waiting for it, and before what is repaired now.
+                        more.put(place, &p[HEAD..HEAD + n]);
+                    }
+                    if self.twice {
+                        let take = |k| s.repaired(p[1], k);
+                        self.lane(p[1], |d| d.late(Some(k), Duration::ZERO, take, more));
+                        return None;
+                    }
                     if !turn {
                         return None;
                     }
@@ -365,10 +400,19 @@ pub struct Active {
 }
 
 enum Wire {
-    Udp { sock: UdpSocket, state: UdpSocketState },
-    Icmp { sock: Socket, requester: bool, id: u16 },
+    Udp {
+        sock: UdpSocket,
+        state: UdpSocketState,
+    },
+    Icmp {
+        sock: Socket,
+        requester: bool,
+        id: u16,
+    },
     Tcp(Arc<stream::Net>),
     Raw(raw::Raw),
+    /// One socket for each path, and what all workers know about the paths.
+    Fusion(Vec<raw::Raw>, Arc<Fusion>),
 }
 
 pub struct Plane {
@@ -458,8 +502,17 @@ impl Plane {
             Some(k) => Some(Arc::new(raw::Shared::open(s, k)?)),
             None => None,
         };
+        let fused = if s.transport == Transport::Fusion {
+            let all = fusion::kinds(s.side).map(|k| raw::Shared::open(s, k).map(Arc::new));
+            Some((all.into_iter().collect::<Result<Vec<_>, _>>()?, Arc::new(Fusion::new(n))))
+        } else {
+            None
+        };
         for i in 0..n {
-            let wire = if let Some(n) = &net {
+            let wire = if let Some((all, f)) = &fused {
+                let open = |r: &Arc<raw::Shared>| raw::Raw::open(s, r.clone(), &tuning, i, n);
+                Wire::Fusion(all.iter().map(open).collect::<Result<_, _>>()?, f.clone())
+            } else if let Some(n) = &net {
                 Wire::Tcp(n.clone())
             } else if let Some(r) = &raw {
                 Wire::Raw(raw::Raw::open(s, r.clone(), &tuning, i, n)?)
@@ -506,6 +559,7 @@ impl Plane {
         let given = match &*wires[0] {
             Wire::Udp { sock, .. } => sys::buffer_sizes(sock),
             Wire::Raw(r) => sys::buffer_sizes(&r.sock),
+            Wire::Fusion(r, _) => sys::buffer_sizes(&r[0].sock),
             Wire::Icmp { sock, .. } => sys::buffer_sizes(sock),
             Wire::Tcp(_) => None,
         };
@@ -521,7 +575,7 @@ impl Plane {
         }
         let (gso, gro) = match &*wires[0] {
             Wire::Udp { state, .. } => (state.max_gso_segments(), state.gro_segments()),
-            Wire::Raw(_) => (sys::MANY, 1),
+            Wire::Raw(_) | Wire::Fusion(..) => (sys::MANY, 1),
             Wire::Icmp { .. } | Wire::Tcp(_) => (1, 1),
         };
         let (stop, stopped) = UnixStream::pair().map_err(|e| e.to_string())?;
@@ -542,10 +596,16 @@ impl Plane {
                 let _ = n.queues.set(queues.clone());
                 usize::from(t.batch)
             }
-            Some(Wire::Raw(_)) => usize::from(t.batch),
+            Some(Wire::Raw(_) | Wire::Fusion(..)) => usize::from(t.batch),
             _ => usize::from(t.batch).min(self.active.gso.max(1) * 4),
         }
         .max(1);
+        if let Some(Wire::Fusion(..)) = self.wires.first().map(|w| &**w) {
+            let (w, l) = (self.wires[0].clone(), link.clone());
+            let (stop, q) = (self.stopped.try_clone().map_err(|e| e.to_string())?, quit.clone());
+            let b = std::thread::Builder::new().name("titan-paths".into());
+            threads.push(b.spawn(move || paths(&w, &l, &stop, &q)).map_err(|e| format!("cannot start a worker: {e}"))?);
+        }
         for (i, (q, w)) in queues.into_iter().zip(&self.wires).enumerate() {
             let lane = i as u8;
             let common = |q: &Arc<Queue>| -> io::Result<Worker> {
@@ -623,6 +683,64 @@ struct Out {
     used: usize,
     sizes: Vec<usize>,
 }
+/// FUSION: packets of a batch that take another path than the rest of it.
+struct Aside {
+    /// Second copies, and parity.
+    copies: Out,
+    parity: Out,
+    way: fusion::Way,
+}
+/// A packet of UDP that is short enough to go two ways at once.
+fn small(p: &[u8], most: usize) -> bool {
+    p.len() <= most
+        && match p.first().map(|b| b >> 4) {
+            Some(4) => p.get(9) == Some(&17),
+            Some(6) => p.get(6) == Some(&17),
+            _ => false,
+        }
+}
+/// The probes of FUSION, on all paths.
+fn paths(w: &Wire, l: &Link, stop: &UnixStream, quit: &AtomicBool) {
+    let Wire::Fusion(all, f) = w else { return };
+    let mut shown = Instant::now();
+    let mut next = 0u64;
+    while !quit.load(Relaxed) {
+        let now = l.clock();
+        let wait = match (l.session(), l.peer()) {
+            (Some(s), Some(to)) => {
+                let wait = f.round(now, s.local);
+                for (i, r) in all.iter().enumerate() {
+                    let mut b = [0u8; HEAD + fusion::PROBE + TAG];
+                    b[HEAD..HEAD + fusion::PROBE].copy_from_slice(&f.probe(i, l.clock()));
+                    let lane = session::LANES as u8 - 1;
+                    let Some(k) = s.number(lane) else { continue };
+                    if s.seal_as(PROBE, lane, k, [0; 2], &mut b, fusion::PROBE) {
+                        f.sent(i, 1);
+                        r.say(to, &b);
+                    }
+                }
+                wait
+            }
+            _ => {
+                f.over();
+                100
+            }
+        };
+        if shown.elapsed() >= Duration::from_secs(1) {
+            shown = Instant::now();
+            let v = f.show(now);
+            l.st.update(|i| {
+                if i.active.is_object() {
+                    i.active["paths"] = v;
+                }
+            });
+        }
+        // Counted from the last one, so that the time it took does not add up.
+        next = (next + wait).max(now + wait / 2).min(now + wait);
+        let left = next.saturating_sub(l.clock()).max(1);
+        sys::wait_any(std::iter::empty(), stop, left as i32);
+    }
+}
 
 impl Joiner {
     /// Repaired packets, and those that waited for them.
@@ -675,7 +793,7 @@ impl Worker {
     fn outbound(self) {
         let tcp = matches!(*self.wire, Wire::Tcp(_));
         // The length of each packet stands before it in a connection.
-        let front = match &*self.wire {
+        let mut front = match &*self.wire {
             Wire::Tcp(_) => 2,
             Wire::Raw(r) => r.all.kind.front(),
             _ => self.prefix.as_ref().map_or(0, |p| p.len()),
@@ -693,10 +811,21 @@ impl Worker {
         let mut seq = 0u16;
         let mut group = Encoder::default();
         let mut plan = None;
+        let lane = usize::from(self.lane);
+        let mut aside = if let Wire::Fusion(all, f) = &*self.wire {
+            let way = f.way(lane);
+            front = all[way.main].all.kind.front();
+            let new = || Out { buf: vec![0; room], used: 0, sizes: Vec::with_capacity(256) };
+            Some(Aside { copies: new(), parity: new(), way })
+        } else {
+            None
+        };
+        // Games send more than that at once only when there is a lot to say.
+        let most = if self.batch == 1 { 700 } else { 300 };
         loop {
             let mut idle = false;
             if group.open() && group.age() >= self.hold {
-                self.close(&mut group, &mut out, session.as_ref(), path, front);
+                self.close(&mut group, &mut out, &mut aside, session.as_ref(), path, front);
             }
             if self.quit.load(Relaxed) {
                 return;
@@ -714,8 +843,9 @@ impl Worker {
                 };
                 let now = self.link.turn.load(Relaxed);
                 if udp && now != turn {
-                    self.close(&mut group, &mut out, session.as_ref(), path, front);
-                    self.flush(&mut out, path);
+                    self.close(&mut group, &mut out, &mut aside, session.as_ref(), path, front);
+                    self.flush(&mut out, path, aside.as_ref().map_or(0, |a| a.way.main));
+                    self.flush_aside(&mut aside, path);
                     (turn, session, path) = (now, self.link.session(), self.link.path(usize::from(self.lane)));
                     group.forget();
                 }
@@ -723,6 +853,10 @@ impl Worker {
                 if self.correction != Correction::Off {
                     let able = session.as_ref().is_some_and(|s| s.peer.repairs);
                     plan = self.link.plan(self.correction).filter(|_| able);
+                    if aside.is_some() && able {
+                        // A little always: the first loss of a path that fails is repaired too.
+                        plan = plan.or(Some(Plan { data: 32, parity: 1 }));
+                    }
                 }
                 let (mut bytes, mut count) = (0, 0);
                 let mut dropped = 0;
@@ -748,6 +882,7 @@ impl Worker {
                             p[..front].copy_from_slice(x);
                         }
                         fill(&mut p[front + HEAD..front + HEAD + len]);
+                        let twin = aside.is_some() && small(&p[front + HEAD..front + HEAD + len], most);
                         let Some(k) = s.number(self.lane) else {
                             dropped += 1;
                             return;
@@ -767,10 +902,24 @@ impl Worker {
                         if let (Wire::Raw(r), Some((to, _))) = (&*self.wire, path) {
                             r.head(p, to);
                         }
+                        if let (Wire::Fusion(all, _), Some(a), Some((to, _))) = (&*self.wire, &mut aside, path) {
+                            all[a.way.main].head(p, to);
+                            if twin && a.way.second != a.way.main {
+                                let r = &all[a.way.second];
+                                let (o, at) = (r.all.kind.front(), a.copies.used);
+                                let n = o + whole - front;
+                                if let Some(b) = a.copies.buf.get_mut(at..at + n) {
+                                    b[o..].copy_from_slice(&p[front..]);
+                                    r.head(b, to);
+                                    a.copies.used += n;
+                                    a.copies.sizes.push(n);
+                                }
+                            }
+                        }
                         out.used += whole;
                         out.sizes.push(whole);
                         if full || whole_group {
-                            self.close(&mut group, &mut out, session.as_ref(), path, front);
+                            self.close(&mut group, &mut out, &mut aside, session.as_ref(), path, front);
                         }
                     } else if let Wire::Icmp { requester, id, .. } = *self.wire {
                         let whole = ICMP_HEAD + len;
@@ -796,7 +945,13 @@ impl Worker {
                     break;
                 }
             }
-            self.flush(&mut out, path);
+            self.flush(&mut out, path, aside.as_ref().map_or(0, |a| a.way.main));
+            self.flush_aside(&mut aside, path);
+            if let (Wire::Fusion(all, f), Some(a)) = (&*self.wire, &mut aside) {
+                // All of a batch go the same way; the next one may go another.
+                a.way = f.way(lane);
+                front = all[a.way.main].all.kind.front();
+            }
             let wait = group.open().then(|| self.hold.saturating_sub(group.age()));
             if idle && !self.rest(&self.queue.file, last, wait) {
                 return;
@@ -809,10 +964,17 @@ impl Worker {
         &self,
         group: &mut Encoder,
         out: &mut Out,
+        aside: &mut Option<Aside>,
         s: Option<&Arc<Session>>,
         path: Option<(SocketAddr, Option<IpAddr>)>,
-        front: usize,
+        mut front: usize,
     ) {
+        let mut out = out;
+        let mut by = None;
+        if let (Wire::Fusion(all, _), Some(a)) = (&*self.wire, aside) {
+            let r = &all[a.way.parity];
+            (front, by, out) = (r.all.kind.front(), Some(r), &mut a.parity);
+        }
         let (count, of, parity) = group.close();
         let (Some(s), Some((to, _))) = (s, path) else { return };
         for (k, b) in parity {
@@ -828,13 +990,32 @@ impl Worker {
             if let Wire::Raw(r) = &*self.wire {
                 r.head(p, to);
             }
+            if let Some(r) = by {
+                r.head(p, to);
+            }
             out.used += whole;
             out.sizes.push(whole);
             self.link.st.counters.fec_sent.fetch_add(1, Relaxed);
         }
     }
 
-    fn flush(&self, out: &mut Out, path: Option<(SocketAddr, Option<IpAddr>)>) {
+    fn flush_aside(&self, aside: &mut Option<Aside>, path: Option<(SocketAddr, Option<IpAddr>)>) {
+        let (Wire::Fusion(all, f), Some(a)) = (&*self.wire, aside) else { return };
+        for (out, by) in [(&mut a.copies, a.way.second), (&mut a.parity, a.way.parity)] {
+            if out.sizes.is_empty() {
+                continue;
+            }
+            if let Some((to, _)) = path {
+                // Losing one of these loses nothing of the user.
+                f.sent(by, out.sizes.len() as u64);
+                all[by].data(to, &out.buf[..out.used], &out.sizes, &self.stop);
+            }
+            out.used = 0;
+            out.sizes.clear();
+        }
+    }
+    /// `by`: the path of FUSION.
+    fn flush(&self, out: &mut Out, path: Option<(SocketAddr, Option<IpAddr>)>, by: usize) {
         if out.sizes.is_empty() {
             return;
         }
@@ -894,6 +1075,22 @@ impl Worker {
                     self.link.st.counters.dropped.fetch_add(lost, Relaxed);
                 }
             }
+            Wire::Fusion(all, f) => {
+                self.link.said.store(self.link.clock(), Relaxed);
+                let n = out.sizes.len() as u64;
+                // The way this worker took when it began with these packets.
+                let lost = match path {
+                    Some((to, _)) => {
+                        f.used(n);
+                        f.sent(by, n);
+                        all[by].data(to, &out.buf[..out.used], &out.sizes, &self.stop)
+                    }
+                    None => n,
+                };
+                if lost > 0 {
+                    self.link.st.counters.dropped.fetch_add(lost, Relaxed);
+                }
+            }
             Wire::Icmp { sock, .. } => {
                 let mut at = 0;
                 for n in &out.sizes {
@@ -936,7 +1133,7 @@ impl Worker {
         const SLOTS: usize = 64;
         // Datagrams that the kernel has joined need the most; single packets much less, but more
         // than any interface of ours has.
-        let raw = matches!(*self.wire, Wire::Raw(_));
+        let raw = matches!(*self.wire, Wire::Raw(_) | Wire::Fusion(..));
         let slot: usize = if raw { 16384 } else { 65536 };
         let slots = if raw { SLOTS } else { 16 };
         let mut buf = vec![0u8; slots * slot];
@@ -949,7 +1146,8 @@ impl Worker {
         let (mut turn, mut all) = (u32::MAX, Vec::new());
         let mut more = More::default();
         // Longer than the sender waits for the end of a group.
-        let patience = self.hold * 2 + Duration::from_millis(2);
+        let fused = matches!(*self.wire, Wire::Fusion(..));
+        let patience = self.hold * 2 + Duration::from_millis(if fused { 20 } else { 2 });
         let mut out = |io: &[IoSlice<'_>]| {
             let r = if vnet { (&self.queue.file).write_vectored(io) } else { (&self.queue.file).write(&io[1]) };
             if r.is_err() {
@@ -1045,6 +1243,45 @@ impl Worker {
                     }
                     n
                 }
+                Wire::Fusion(all_paths, f) => {
+                    let mut sum = 0;
+                    for (path, r) in all_paths.iter().enumerate() {
+                        let n = sys::receive_many(&r.sock, &mut buf, slot, &mut sizes[..slots]).unwrap_or(0);
+                        if n == 0 {
+                            continue;
+                        }
+                        sum += n;
+                        let now = self.link.turn.load(Relaxed);
+                        if now != turn {
+                            (turn, all) = (now, read(&self.link.sessions).clone());
+                        }
+                        let mut ours = 0;
+                        for (i, len) in sizes[..n].iter().enumerate() {
+                            let at = i * slot;
+                            let Some((from, k)) = r.all.strip(&buf[at..at + len]) else { continue };
+                            ours += 1;
+                            let p = &mut buf[at + k..at + len];
+                            let probe = p.first() == Some(&PROBE);
+                            if probe {
+                                f.got(path, std::mem::take(&mut ours));
+                            }
+                            let Some((o, n)) = self.link.incoming(&all, from, None, p, &mut more) else { continue };
+                            if probe {
+                                f.heard(path, &p[o..o + n], self.link.clock());
+                                continue;
+                            }
+                            // Without a place in the order.
+                            more.put(more.at.len(), &p[o..o + n]);
+                        }
+                        f.got(path, ours);
+                        if !more.at.is_empty() {
+                            // The other end wants to hear soon what arrives.
+                            f.used(more.at.len() as u64);
+                            (bytes, count) = join.rest(&mut more, c, (bytes, count), &mut out);
+                        }
+                    }
+                    sum
+                }
                 Wire::Tcp(_) => return,
             };
             join.flush(&mut buf, &mut out);
@@ -1060,6 +1297,14 @@ impl Worker {
                 Wire::Udp { sock, .. } => self.rest(sock, last, waits),
                 Wire::Icmp { sock, .. } => self.rest(sock, last, None),
                 Wire::Raw(r) => self.rest(&r.sock, last, waits),
+                Wire::Fusion(..) if !self.spin.is_zero() && last.elapsed() < self.spin => {
+                    std::hint::spin_loop();
+                    true
+                }
+                Wire::Fusion(all, _) => {
+                    let ms = waits.map_or(-1, |w| w.as_millis() as i32 + 1);
+                    !sys::wait_any(all.iter().map(|r| r.sock.as_fd()), &self.stop, ms)
+                }
                 Wire::Tcp(_) => return,
             };
             if !go {
@@ -1071,7 +1316,7 @@ impl Worker {
 
 /// Methods whose packets can get lost one by one and carry the numbers of a session.
 fn repairs(t: Transport) -> bool {
-    matches!(t, Transport::Udp | Transport::Spoof) || t.is_vip() || t.shape().is_some()
+    matches!(t, Transport::Udp | Transport::Spoof) || t.is_vip() || t.carried()
 }
 
 fn icmp_head(p: &mut [u8], requester: bool, id: u16, seq: u16) {
@@ -1130,6 +1375,14 @@ impl Voice {
                 }
                 if let Wire::Raw(r) = &*r.wires[lane] {
                     return r.say(to, m);
+                }
+                if let Wire::Fusion(all, f) = &*r.wires[lane] {
+                    // Which of them works is not known yet, or this keeps all of them open.
+                    for (i, r) in all.iter().enumerate() {
+                        f.sent(i, 1);
+                        r.say(to, m);
+                    }
+                    return;
                 }
                 let Wire::Udp { sock, state } = &*r.wires[lane] else { return };
                 let mut b = prefix.as_ref().map_or(vec![], |p| p.to_vec());
@@ -1263,6 +1516,10 @@ pub async fn keep(mut c: Control, voice: Voice, mut keyed: Box<dyn Keyed>) -> Re
                         let spi = keyed.number();
                         let r = c.identity.answer(body, own(spi)).and_then(|(m, s)| {
                             c.agrees(&s)?;
+                            if c.link.twice && s.peer.time == last_time {
+                                // The same one, by another path.
+                                return Err(String::new());
+                            }
                             if s.peer.time <= last_time {
                                 return Err("an old handshake was ignored".into());
                             }
@@ -1278,6 +1535,7 @@ pub async fn keep(mut c: Control, voice: Voice, mut keyed: Box<dyn Keyed>) -> Re
                                 waiting = Some(s);
                                 voice.send(0, from, at, &m);
                             }
+                            Err(e) if e.is_empty() => {}
                             Err(e) => {
                                 st.counters.auth_failures.fetch_add(1, Relaxed);
                                 if told != e {

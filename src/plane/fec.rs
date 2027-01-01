@@ -25,6 +25,9 @@ const LONGEST: usize = 32;
 /// Packets of a lane that are kept to repair others.
 const KEPT: usize = 128;
 const WAITING: usize = 16;
+/// The same if parity comes another way, earlier or later than the packets it repairs.
+const KEPT_LONG: usize = 4096;
+const WAITING_LONG: usize = 256;
 
 /// Every byte times 2, eight at a time.
 fn double(p: &mut [u8]) {
@@ -157,6 +160,7 @@ struct Parity {
     count: u8,
     place: usize,
     body: Vec<u8>,
+    at: Instant,
 }
 /// Packets for the interface that are not where they arrived.
 #[derive(Default)]
@@ -172,6 +176,13 @@ impl More {
     fn add(&mut self, b: &[u8]) {
         if !b.is_empty() {
             self.at.push((self.buf.len(), b.len()));
+            self.buf.extend_from_slice(b);
+        }
+    }
+    /// Put a packet at place `i` of the order.
+    pub fn put(&mut self, i: usize, b: &[u8]) {
+        if !b.is_empty() {
+            self.at.insert(i, (self.buf.len(), b.len()));
             self.buf.extend_from_slice(b);
         }
     }
@@ -199,8 +210,17 @@ pub struct Decoder {
     held: usize,
     since: Option<Instant>,
     parity: VecDeque<Parity>,
+    /// Parity comes another way.
+    apart: bool,
 }
 impl Decoder {
+    /// For parity that takes another path than the packets.
+    pub fn apart() -> Self {
+        Self { apart: true, ..Default::default() }
+    }
+    fn room(&self) -> u64 {
+        if self.apart { KEPT_LONG as u64 } else { KEPT as u64 }
+    }
     fn of(&mut self, session: u32) -> bool {
         if self.session != session {
             self.session = session;
@@ -212,25 +232,27 @@ impl Decoder {
     }
     /// Packets wait for a missing one.
     pub fn holds(&self) -> bool {
-        self.held > 0
+        self.held > 0 || self.apart && !self.parity.is_empty()
     }
     /// A packet that arrived while the sender repairs. `true`: it is its turn, and what is put
     /// into `more` comes behind it. `false`: it waits.
     pub fn arrive(&mut self, session: u32, n: u64, body: &[u8], more: &mut More) -> bool {
+        let room = self.room();
         if !self.of(session) {
-            self.kept.resize_with(KEPT, Default::default);
+            self.kept.resize_with(self.room() as usize, Default::default);
         }
         if self.next == 0 {
-            self.next = n;
+            // All packets of a lane come by here if parity is apart: the first ones are only late.
+            self.next = if self.apart && n <= 64 { 1 } else { n };
         }
-        let far = self.held > 0 && n >= self.next + KEPT as u64 / 2;
+        let far = self.held > 0 && n >= self.next + room / 2;
         if far {
             // What is missing will not come any more.
             self.settle(n, more);
-        } else if self.held == 0 && n > self.next + KEPT as u64 / 2 {
+        } else if self.held == 0 && n > self.next + room / 2 {
             self.next = n;
         }
-        let k = &mut self.kept[(n % KEPT as u64) as usize];
+        let k = &mut self.kept[(n % room) as usize];
         (k.n, k.owed) = (n, n > self.next || far);
         k.body.clear();
         k.body.extend_from_slice(body);
@@ -254,10 +276,13 @@ impl Decoder {
     }
     /// Hand over everything that is next in order.
     fn drain(&mut self, more: &mut More) {
+        let room = self.room();
+        let from = self.next;
         while self.held > 0 {
-            let k = &mut self.kept[(self.next % KEPT as u64) as usize];
+            let k = &mut self.kept[(self.next % room) as usize];
             if k.n != self.next || !k.owed {
-                self.since = Some(Instant::now());
+                // The next missing one has its own time; the same one gets no more of it.
+                self.since = self.since.filter(|_| self.next == from).or_else(|| Some(Instant::now()));
                 return;
             }
             k.owed = false;
@@ -286,7 +311,8 @@ impl Decoder {
         }
     }
     fn have(&self, n: u64) -> Option<&[u8]> {
-        self.kept.get((n % KEPT as u64) as usize).filter(|k| k.n == n).map(|k| &k.body[..])
+        let room = self.room();
+        self.kept.get((n % room) as usize).filter(|k| k.n == n).map(|k| &k.body[..])
     }
     /// A parity packet of a group with `of` of them. `take`: is this packet still missing?
     pub fn parity(
@@ -298,6 +324,11 @@ impl Decoder {
         take: impl Fn(u64) -> bool,
         more: &mut More,
     ) {
+        let room = self.room();
+        self.of(session);
+        if self.apart && self.next == 0 {
+            self.next = n / PLACES;
+        }
         for (k, b) in self.repair(session, n, count, body) {
             if !take(k) {
                 continue;
@@ -307,18 +338,20 @@ impl Decoder {
                 more.add(&b);
             } else {
                 self.held += 1;
-                self.kept[(k % KEPT as u64) as usize].owed = true;
+                self.kept[(k % room) as usize].owed = true;
             }
         }
         self.drain(more);
         let end = n / PLACES + u64::from(count);
         // Nothing more comes for this group.
-        if n % PLACES + 1 == u64::from(of) && self.next != 0 && self.next < end && end - self.next < KEPT as u64 {
+        if !self.apart && n % PLACES + 1 == u64::from(of) && self.next != 0 && self.next < end && end - self.next < room
+        {
             self.settle(end, more);
         }
     }
     /// The packets that can be made again now, with their numbers.
     fn repair(&mut self, session: u32, n: u64, count: u8, body: &[u8]) -> Vec<(u64, Vec<u8>)> {
+        let room = self.room();
         self.of(session);
         let (base, place) = (n / PLACES, (n % PLACES) as usize);
         if place >= MOST || base == 0 || !(1..=LONGEST).contains(&usize::from(count)) {
@@ -329,10 +362,10 @@ impl Decoder {
             self.parity.retain(|p| p.base != base);
             return vec![];
         }
-        if self.parity.len() >= WAITING {
+        if self.parity.len() >= if self.apart { WAITING_LONG } else { WAITING } {
             self.parity.pop_front();
         }
-        self.parity.push_back(Parity { base, count, place, body: body.to_vec() });
+        self.parity.push_back(Parity { base, count, place, body: body.to_vec(), at: Instant::now() });
         let of = |p: &&Parity| p.base == base && p.count == count;
         if self.parity.iter().filter(of).count() < miss.len() {
             return vec![];
@@ -341,11 +374,64 @@ impl Decoder {
         self.parity.retain(|p| p.base != base);
         for (n, b) in &r {
             if self.kept.is_empty() {
-                self.kept.resize_with(KEPT, Default::default);
+                self.kept.resize_with(self.room() as usize, Default::default);
             }
-            self.kept[(n % KEPT as u64) as usize] = Kept { n: *n, owed: false, body: b.clone() };
+            self.kept[(n % room) as usize] = Kept { n: *n, owed: false, body: b.clone() };
         }
         r
+    }
+    /// Groups whose parity came before all of their packets. Once packet `n` is here, what is
+    /// missing before it is lost; `None`: so is what did not follow its parity within `wait`.
+    pub fn late(&mut self, n: Option<u64>, wait: Duration, take: impl Fn(u64) -> bool, more: &mut More) {
+        if self.parity.is_empty() {
+            return;
+        }
+        let due = |p: &Parity| match n {
+            Some(n) => p.base + u64::from(p.count) <= n + 1,
+            None => p.at.elapsed() >= wait,
+        };
+        let mut all: Vec<_> = self.parity.iter().filter(|p| due(p)).map(|p| (p.base, p.count)).collect();
+        all.sort_unstable();
+        all.dedup();
+        for (base, count) in all {
+            let miss: Vec<_> = (0..usize::from(count)).filter(|i| self.have(base + *i as u64).is_none()).collect();
+            let have = self.parity.iter().filter(|p| p.base == base && p.count == count).count();
+            // The rest of its parity may still be on the way; then that repairs it.
+            if miss.len() > have && n.is_some_and(|n| n < base + 2 * LONGEST as u64) {
+                continue;
+            }
+            let found = if (1..=have).contains(&miss.len()) {
+                self.solve(base, usize::from(count), &miss).unwrap_or_default()
+            } else {
+                vec![]
+            };
+            self.parity.retain(|p| p.base != base);
+            self.hand(found, &take, more);
+        }
+    }
+    pub fn session(&self) -> u32 {
+        self.session
+    }
+    /// Packets that were made again.
+    fn hand(&mut self, found: Vec<(u64, Vec<u8>)>, take: &impl Fn(u64) -> bool, more: &mut More) {
+        let room = self.room();
+        if self.kept.is_empty() {
+            self.kept.resize_with(room as usize, Default::default);
+        }
+        for (k, b) in found {
+            if !take(k) {
+                continue;
+            }
+            more.repaired += 1;
+            let ahead = k >= self.next;
+            if ahead {
+                self.held += 1;
+            } else {
+                more.add(&b);
+            }
+            self.kept[(k % room) as usize] = Kept { n: k, owed: ahead, body: b };
+        }
+        self.drain(more);
     }
     fn solve(&self, base: u64, count: usize, miss: &[usize]) -> Option<Vec<(u64, Vec<u8>)>> {
         let m = miss.len();
@@ -583,6 +669,80 @@ mod tests {
         let (got, before) = run(&[3, 30], &[], true);
         assert_eq!(got, without(&[3, 30]));
         assert!(before < 38);
+    }
+
+    /// Packets that keep coming do not prolong the time a lost one is waited for.
+    #[test]
+    fn a_lost_packet_holds_the_others_only_for_a_moment() {
+        let (mut d, mut more) = (Decoder::apart(), More::default());
+        assert!(d.arrive(7, 1, &packet(1, 50), &mut more));
+        let t = Instant::now();
+        let mut n = 3;
+        while more.at.is_empty() && t.elapsed() < Duration::from_millis(500) {
+            assert!(!d.arrive(7, n, &packet(n as usize, 50), &mut more));
+            d.parity(7, (n + 30) * PLACES, (2, 1), &[0; 50], |_| true, &mut more);
+            d.late(Some(n), Duration::ZERO, |_| true, &mut more);
+            d.release(Duration::from_millis(20), &mut more);
+            n += 1;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+        assert_eq!(more.at.len() as u64, n - 3);
+    }
+    /// Parity that overtakes its packets, or comes long after them: both repair, in order.
+    #[test]
+    fn parity_on_another_way() {
+        for early in [true, false] {
+            let (mut e, mut d, mut more, mut got) =
+                (Encoder::default(), Decoder::apart(), More::default(), Vec::<Vec<u8>>::new());
+            let taken = std::cell::RefCell::new(std::collections::BTreeSet::new());
+            let take = |k: u64| taken.borrow_mut().insert(k);
+            let (mut all, mut parity) = (vec![], vec![]);
+            for g in 0..40u64 {
+                for i in 0..10 {
+                    let p = packet((g * 10 + i) as usize, 100 + i as usize);
+                    e.push(1 + g * 10 + i, Plan { data: 10, parity: 1 }, &p);
+                    all.push((1 + g * 10 + i, p));
+                }
+                let (count, of, p) = e.close();
+                parity.extend(p.map(|(k, b)| (k, (count, of), b.to_vec())));
+            }
+            let mut flush = |more: &mut More, first: Option<&[u8]>| {
+                got.extend(first.map(<[u8]>::to_vec));
+                got.extend(more.at.iter().map(|(a, n)| more.buf[*a..*a + *n].to_vec()));
+                more.clear();
+            };
+            // The parity of a group runs 25 packets before its end, or 200 behind it.
+            let mut next = 0;
+            for (i, (n, b)) in all.iter().enumerate() {
+                while next < parity.len() && if early { next * 10 < i + 15 } else { next * 10 + 210 < i } {
+                    let (k, c, b) = &parity[next];
+                    d.parity(7, *k, *c, b, take, &mut more);
+                    flush(&mut more, None);
+                    next += 1;
+                }
+                // One of every group is lost, at every place once.
+                if (i / 10 + i) % 10 == 0 {
+                    continue;
+                }
+                if !take(*n) {
+                    continue;
+                }
+                let turn = d.arrive(7, *n, b, &mut more);
+                flush(&mut more, turn.then_some(&b[..]));
+                d.late(Some(*n), Duration::ZERO, take, &mut more);
+                flush(&mut more, None);
+            }
+            for (k, c, b) in &parity[next..] {
+                d.parity(7, *k, *c, b, take, &mut more);
+                flush(&mut more, None);
+            }
+            d.late(None, Duration::ZERO, take, &mut more);
+            flush(&mut more, None);
+            assert_eq!(got.len(), all.len(), "early: {early}");
+            assert!(got.iter().zip(&all).all(|(a, b)| *a == b.1), "early: {early}: out of order");
+            assert!(!d.holds());
+        }
     }
     #[test]
     fn loss_and_what_is_done_about_it() {

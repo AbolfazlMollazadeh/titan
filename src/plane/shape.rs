@@ -18,6 +18,8 @@ pub enum Shape {
     Udplite,
     Hip,
     Mpls,
+    /// Only a path of FUSION: as a method of its own ESP is that of the kernel.
+    Esp,
 }
 /// Longest header.
 pub const MOST: usize = 40;
@@ -59,6 +61,7 @@ impl Shape {
             Self::Udplite => 136,
             Self::Hip => 139,
             Self::Mpls => 137,
+            Self::Esp => 50,
         }
     }
     /// Length of the header.
@@ -69,7 +72,7 @@ impl Shape {
             Self::L2tp | Self::Ipcomp | Self::Mpls => 4,
             Self::Sixin4 | Self::Hip => 40,
             Self::Sctp => 28,
-            Self::Udplite => 8,
+            Self::Udplite | Self::Esp => 8,
         }
     }
     /// A word of the header that only packets of this tunnel and direction have: where, and what.
@@ -79,7 +82,7 @@ impl Shape {
         let (tag, dir) = (u32::from(tag), u32::from(client) << 16);
         match self {
             Self::Ah | Self::Etherip | Self::Sctp => (4, MARK | dir | tag),
-            Self::L2tp => (0, MARK | dir | tag),
+            Self::L2tp | Self::Esp => (0, MARK | dir | tag),
             // End of the source address; of the sender's tag.
             Self::Sixin4 | Self::Hip => (20, MARK | dir | tag),
             Self::Dccp | Self::Udplite => (0, tag << 16 | tag),
@@ -114,6 +117,8 @@ impl Shape {
                 p[14..16].copy_from_slice(&[0x88, 0xb5]);
             }
             Self::L2tp | Self::Ipcomp | Self::Mpls => {}
+            // Behind the number of the association that of the packet.
+            Self::Esp => p[4..8].copy_from_slice(&n),
             Self::Sixin4 => {
                 p[0] = 0x60;
                 p[4..6].copy_from_slice(&((len - front) as u16).to_be_bytes());
@@ -228,7 +233,7 @@ mod tests {
     fn headers_are_whole_and_checksums_right() {
         let w = Way { from: [192, 0, 2, 1].into(), to: [198, 51, 100, 7].into(), client: true, tag: 51820 };
         let mut numbers: Vec<_> = Shape::ALL.iter().map(|s| s.protocol()).collect();
-        for s in Shape::ALL {
+        for s in Shape::ALL.into_iter().chain([Shape::Esp]) {
             assert!(s.front() <= MOST);
             for len in [0usize, 5, 1301] {
                 let body: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();

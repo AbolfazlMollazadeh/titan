@@ -20,7 +20,7 @@ The commands below are what the engine offers to the panel, to scripts and for r
     titan create --transport reverse.tcp --role iran --port 7000 --forward 443,8443
     titan create --transport reverse.tcp --role foreign --server 203.0.113.2 --port 7000 --token -
 
-`ip.udp ip.esp ip.ipip ip.gre ip.rawtcp ip.icmp reverse.tcp reverse.ws reverse.hekaton`, the VIP profiles `vip.udp vip.tcp vip.icmp vip.gre vip.ipip vip.bip`, `ip.spoof`, and for lines that let only some IP protocols through `ip.ah ip.etherip ip.l2tp ip.6in4 ip.sctp ip.dccp ip.ipcomp ip.udplite ip.hip ip.mpls`. `ip.rawtcp` (IP tunnel) and `reverse.tcp` are two different methods and never stand in for each other.
+`ip.udp ip.esp ip.ipip ip.gre ip.rawtcp ip.icmp reverse.tcp reverse.ws reverse.hekaton`, the VIP profiles `vip.udp vip.tcp vip.icmp vip.gre vip.ipip vip.bip`, `ip.spoof`, `ip.fusion` (several IP protocols at once; `titan status NAME` shows each path), and for lines that let only some IP protocols through `ip.ah ip.etherip ip.l2tp ip.6in4 ip.sctp ip.dccp ip.ipcomp ip.udplite ip.hip ip.mpls`. `ip.rawtcp` (IP tunnel) and `reverse.tcp` are two different methods and never stand in for each other.
 The names `gre`, `ipip`, `icmp`, `tcp`, `wss` and `hekaton` of older versions mean the same methods as before; `tcp` always is the reverse protocol.
 Protocols of older versions cannot be created any more; `list`, `start`, `stop`, `set`, `backup` and so on work with existing ones.
 
