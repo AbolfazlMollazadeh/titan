@@ -545,7 +545,7 @@ fn run_conntest(ip: &str, opts: &[&str], json_out: bool) -> Result<(), String> {
     let rows = v["lines"].as_array().cloned().unwrap_or_default();
     let ms = |x: &Value| x.as_f64().map_or("-".into(), |x| format!("{x:.0} ms"));
     println!(
-        "\n{:<9}{:>7}{:>7}{:>9}{:>9}{:>11}{:>11}   RESULT",
+        "\n{:<11}{:>6}{:>7}{:>9}{:>9}{:>11}{:>11}   RESULT",
         "LINE", "SENT", "RECV", "PING", "JITTER", "DOWN Mbps", "UP Mbps"
     );
     for r in &rows {
@@ -558,7 +558,7 @@ fn run_conntest(ip: &str, opts: &[&str], json_out: bool) -> Result<(), String> {
         let share = |k: &str| format!("{:.0}%", r[k].as_f64().unwrap_or(0.0));
         let mbps = |k: &str| r[k].as_f64().map_or("-".into(), |x| format!("{x:.1}"));
         println!(
-            "{:<9}{:>7}{:>7}{:>9}{:>9}{:>11}{:>11}   {}{}",
+            "{:<11}{:>6}{:>7}{:>9}{:>9}{:>11}{:>11}   {}{}",
             text(&r["line"]),
             share("to_other"),
             share("from_other"),

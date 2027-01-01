@@ -17,6 +17,8 @@ const FAMILY = {
   ip: ["Direct", "Both servers reach each other. Known IP tunnels."],
   vip: ["VIP", "One TITAN engine, six ways through a network. Repairs lost packets."],
 };
+/// TITAN UDP behind the header of another IP protocol: the same settings.
+const SHAPED = ["ah", "etherip", "l2tp", "6in4", "sctp", "dccp", "ipcomp", "udplite", "hip", "mpls"];
 const twoNumbers = m => String(m.slot).padStart(2, "0");
 const sealWord = m => m.encrypted ? "Encrypted" : m.security === "unknown" ? "Not available" : "Not encrypted";
 const SEAL = { "noise-ikpsk2-vip": "Noise handshake and the chosen cipher; keys renewed", "noise-ikpsk2-aes256gcm": "AES-256-GCM, keys made for this tunnel and renewed", "esp-aes256gcm": "IPsec ESP with AES-256-GCM, keys renewed", "tls1.3-pinned": "TLS 1.3, both certificates pinned", none: "None: use encrypted services inside" };
@@ -60,9 +62,9 @@ const endOf = (x, role) => h("div", {}, h("div", { class: `srv ${x ? "pk" : "no1
 const route = (a, b, how, dir) => h("div", { class: "wp" }, endOf(a, "Iran"), h("div", { class: `dash ${dir || ""}` }, how && h("span", { class: "capsule" }, how)), endOf(b, "Foreign"));
 /// Settings of one half. `for`: which methods, and which end of the connection.
 const HALF = [
-  ["workers", "Workers", "0 or auto = fits the CPUs. Up to 128.", { of: ["udp", "rawtcp", "icmp", "spoof"], ph: "Auto", num: true, eff: "workers" }],
-  ["busy_poll_us", "Busy polling (µs)", "Waits actively for packets: less delay, more CPU, also while idle.", { of: ["udp", "rawtcp", "icmp", "spoof"], ph: "Off", num: true, eff: "busy_poll_us" }],
-  ["error_correction", "Error correction", "auto, strong or off. Repairs lost packets.", { of: ["udp", "spoof"], ph: "Auto" }],
+  ["workers", "Workers", "0 or auto = fits the CPUs. Up to 128.", { of: ["udp", "rawtcp", "icmp", "spoof", ...SHAPED], ph: "Auto", num: true, eff: "workers" }],
+  ["busy_poll_us", "Busy polling (µs)", "Waits actively for packets: less delay, more CPU, also while idle.", { of: ["udp", "rawtcp", "icmp", "spoof", ...SHAPED], ph: "Off", num: true, eff: "busy_poll_us" }],
+  ["error_correction", "Error correction", "auto, strong or off. Repairs lost packets.", { of: ["udp", "spoof", ...SHAPED], ph: "Auto" }],
   ["spoof_port", "Forged source port", "Empty = the tunnel port. 443 is a common choice. Without ports it still seeds the shape.", { of: ["spoof"], ph: "Auto", num: true }],
   ["nic", "Network interface", "Towards the other server.", { ph: "Auto", list: "nics", eff: "nic" }],
   ["tun_name", "Tunnel interface name", "1 to 15 characters.", { ph: "Auto", eff: "interface" }],
@@ -70,8 +72,8 @@ const HALF = [
   ["gaming_src_idx", "Fixed source", "1 = the first address above. Empty = they take turns when the tunnel starts.", { not: ["spoof"], ph: "Not fixed", num: true, eff: "source" }],
   ["socks_proxy", "SOCKS5 proxy", "ADDRESS:PORT of a proxy that relays UDP.", { of: ["udp"], side: "client", ph: "None" }],
   ["socks_auth", "Proxy login", "USER:PASSWORD. It is stored on that server and never shown again.", { of: ["udp"], side: "client", ph: "None", secret: true }],
-  ["learn_peer", "Follow the other server to a new address", null, { of: ["udp", "rawtcp", "esp"], side: "server", yes: true }],
-  ["offload", "Large packet offload", null, { of: ["udp", "rawtcp", "icmp", "spoof"], yes: true, on: true }],
+  ["learn_peer", "Follow the other server to a new address", null, { of: ["udp", "rawtcp", "esp", ...SHAPED], side: "server", yes: true }],
+  ["offload", "Large packet offload", null, { of: ["udp", "rawtcp", "icmp", "spoof", ...SHAPED], yes: true, on: true }],
   ["flow_offload", "Flow offload in the kernel", null, { iran: true, engine: "nftables", yes: true }],
   ["rate_limit", "Rate limit (Mbit/s)", "Empty = no limit.", { ph: "None", num: true, eff: "rate_limit" }],
   ["proto_override", "IP protocol number", "Empty = the shape's own. Another number keeps the shape, only the number changes; both ends alike.", { of: ["spoof"], ph: "Auto", num: true, eff: "protocol" }],
@@ -97,7 +99,7 @@ function newTunnel(from = {}) {
   dialog("wide", (d, shut) => {
     d.dataset.stay = 1;
     let i = v.ready ? 5 - (v.family === "vip") : methodOf(v.method) ? 3 : 0, can = null, plan = null, timer, ask = 0, shown = false, caps = {}, state = ["", "Draft"], operation = token();
-    const A = () => server(v.iran), B = () => server(v.node), m = () => methodOf(v.method), ip = () => isIp(m()), vip = () => v.family === "vip", roles = () => vip() || ["udp", "rawtcp", "esp", "icmp", "spoof"].includes(m()?.transport), kind = () => m()?.transport;
+    const A = () => server(v.iran), B = () => server(v.node), m = () => methodOf(v.method), ip = () => isIp(m()), vip = () => v.family === "vip", roles = () => vip() || ["udp", "rawtcp", "esp", "icmp", "spoof", ...SHAPED].includes(m()?.transport), kind = () => m()?.transport;
     const sideOf = half => (half === "I") === (v.server === "iran") ? "server" : "client";
     const fitsHalf = (f, half) => { const o = f[3]; return (!o.of || o.of.includes(kind())) && (!o.not || !o.not.includes(kind())) && (!o.side || o.side === sideOf(half)) && (!o.iran || half === "I") && (!o.engine || v.engine === o.engine); };
     const settings = half => HALF.filter(f => fitsHalf(f, half) && (!vip() || ["nic", "tun_name"].includes(f[0]))).map(([k, , , o]) => [k, v[half][k]]).filter(([k, x]) => x !== undefined && x !== "" && !(HALF.find(f => f[0] === k)[3].yes && x === String(!!HALF.find(f => f[0] === k)[3].on)));

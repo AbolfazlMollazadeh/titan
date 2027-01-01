@@ -9,6 +9,7 @@ pub mod fec;
 pub mod offload;
 pub mod raw;
 pub mod session;
+pub mod shape;
 pub mod socks;
 pub mod stream;
 
@@ -1070,7 +1071,7 @@ impl Worker {
 
 /// Methods whose packets can get lost one by one and carry the numbers of a session.
 fn repairs(t: Transport) -> bool {
-    matches!(t, Transport::Udp | Transport::Spoof) || t.is_vip()
+    matches!(t, Transport::Udp | Transport::Spoof) || t.is_vip() || t.shape().is_some()
 }
 
 fn icmp_head(p: &mut [u8], requester: bool, id: u16, seq: u16) {

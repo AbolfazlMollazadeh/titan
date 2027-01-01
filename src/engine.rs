@@ -663,6 +663,8 @@ struct Taken {
     subnets: Vec<Cidr>,
     ports: Vec<(bool, u16)>,
     keys: Vec<(Transport, IpAddr, u32)>,
+    /// Of protocols without ports.
+    numbers: Vec<(Transport, u16)>,
 }
 impl Taken {
     fn subnet_free(&self, a: &Cidr) -> bool {
@@ -737,7 +739,8 @@ fn build_direct(c: &Create, taken: &Taken) -> Result<(Direct, Value), String> {
             let mut port = c.port.or(c.transport.usual_port()).ok_or("the tunnel port is required")?;
             if c.port.is_none() {
                 let udp = t.holds(true);
-                while !taken.port_free(udp, port) {
+                let used = |p| if t.numbered() { taken.numbers.contains(&(t, p)) } else { !taken.port_free(udp, p) };
+                while used(port) {
                     port = port.checked_add(1).ok_or("no free tunnel port")?;
                 }
             }
@@ -1141,6 +1144,7 @@ impl Engine {
         let temporary = c.temporary.map(|s| std::time::Instant::now() + Duration::from_secs(s));
         let mut info = if c.transport.is_direct() {
             let mut taken = Taken::default();
+            let number = |o: &Tunnel| Some((o.transport, o.direct.as_ref()?.wireguard.as_ref()?.port));
             for e in m.values() {
                 let o = e.sh.config();
                 if let Some(d) = &o.direct {
@@ -1150,12 +1154,14 @@ impl Engine {
                     }
                 }
                 taken.ports.extend(Self::used(&o));
+                taken.numbers.extend(number(&o));
             }
             for (_, _, o) in self.reserved().iter() {
                 if let Some(d) = &o.direct {
                     taken.subnets.push(d.address);
                 }
                 taken.ports.extend(Self::used(o));
+                taken.numbers.extend(number(o));
             }
             let (d, i) = build_direct(&c, &taken)?;
             t.direct = Some(d);
@@ -1364,7 +1370,7 @@ impl Engine {
             // Profiles without ports tell their tunnels apart by this number.
             let mark = |c: &Tunnel| c.direct.as_ref().and_then(|d| d.wireguard.as_ref()).map(|k| k.port);
             let twin = |c: &Tunnel| c.transport == t.transport && c.name != t.name && mark(c) == mark(t);
-            if t.transport.is_vip()
+            if t.transport.numbered()
                 && let Some(e) = m.values().find(|e| twin(&e.sh.config()))
             {
                 return Err(format!("tunnel {} already uses number {}", e.sh.config().name, mark(t).unwrap_or(0)));

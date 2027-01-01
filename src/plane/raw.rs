@@ -17,6 +17,7 @@
 //! claim, in the shape and number both ends agreed; the session inside still proves who
 //! sent them. Both servers must be able to send spoofed packets, which needs root or
 //! CAP_NET_RAW and a provider that does not drop forged sources.
+use super::shape::{Shape, Way};
 use super::*;
 use crate::options::SpoofMethod;
 use std::net::Ipv4Addr;
@@ -32,6 +33,7 @@ pub enum Kind {
     Tcp,
     Gre,
     Bip,
+    Shape(Shape),
     /// A forged source address, in one of six shapes; `proto` is the number in the
     /// IPv4 header, the shape's own or the one proto_override chose.
     Spoof {
@@ -68,7 +70,7 @@ impl Kind {
                 method: o.spoof.method,
                 proto: if o.protocol == 0 { o.spoof.method.protocol() } else { o.protocol },
             },
-            _ => return None,
+            _ => return t.shape().map(Self::Shape),
         })
     }
     pub fn front(self) -> usize {
@@ -77,6 +79,7 @@ impl Kind {
             Self::Ipip | Self::Bip => 4,
             Self::Tcp => 20,
             Self::Gre => 8,
+            Self::Shape(s) => s.front(),
             Self::Spoof { method, .. } => method.front(),
         }
     }
@@ -90,6 +93,7 @@ impl Kind {
             Self::Tcp => 6,
             Self::Gre => 47,
             Self::Bip => 58,
+            Self::Shape(s) => i32::from(s.protocol()),
             Self::Spoof { proto, .. } => i32::from(proto),
         }
     }
@@ -147,7 +151,7 @@ pub struct Raw {
 }
 
 /// Ones' complement sum of 16-bit words.
-fn sum(mut a: u64, b: &[u8]) -> u64 {
+pub(super) fn sum(mut a: u64, b: &[u8]) -> u64 {
     // Eight bytes at a time; carries are folded by `fold`, so a plain u64
     // accumulator cannot overflow for any packet that fits an IPv4 length.
     let mut c = b.chunks_exact(8);
@@ -166,7 +170,7 @@ fn sum(mut a: u64, b: &[u8]) -> u64 {
     }
     a
 }
-fn fold(mut a: u64) -> u16 {
+pub(super) fn fold(mut a: u64) -> u16 {
     while a >> 16 != 0 {
         a = (a & 0xffff) + (a >> 16);
     }
@@ -222,6 +226,16 @@ impl Shared {
                 }
             })?;
             Some(h)
+        } else if kind == Kind::Shape(Shape::Udplite) {
+            // The kernel would answer a closed port with an error message. Without this it only does that.
+            const UDPLITE: i32 = 136;
+            let hold = || {
+                let h = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::from(UDPLITE))).ok()?;
+                sys::attach_filter(&h, &[(6, 0, 0, 0)]).ok()?;
+                h.bind(&SocketAddr::new(local.into(), s.port).into()).ok()?;
+                Some(h)
+            };
+            hold()
         } else {
             None
         };
@@ -273,6 +287,11 @@ impl Shared {
                 let pseudo = u64::from(u32::from(self.local)) + u64::from(u32::from(to)) + 6 + u64::from(len);
                 let c = fold(sum(pseudo, p));
                 p[16..18].copy_from_slice(&c.to_be_bytes());
+            }
+            Kind::Shape(s) => {
+                let IpAddr::V4(to) = to.ip() else { return };
+                let way = Way { from: self.local, to, client: self.client, tag: self.tag };
+                s.write(p, way, self.seq.fetch_add(1, Relaxed));
             }
             Kind::Spoof { method, proto } => {
                 let Some(sp) = &self.spoof else { return };
@@ -372,6 +391,10 @@ impl Shared {
                     self.ack.store(seq.wrapping_add((b.len() - front) as u32), Relaxed);
                 }
                 ok
+            }
+            Kind::Shape(s) => {
+                let (at, word) = s.word(!self.client, self.tag);
+                h[at..at + 4] == word.to_be_bytes()
             }
             Kind::Spoof { .. } => false, // strip_spoof above
         };
@@ -520,6 +543,10 @@ impl Shared {
             Kind::Ipip | Kind::Bip => vec![(LD, 0, short)],
             Kind::Gre => vec![(LD, 0, u32::from_be_bytes(GRE)), (LD, 4, short)],
             Kind::Tcp => vec![(LDH, 2, tag)],
+            Kind::Shape(s) => {
+                let (at, word) = s.word(!self.client, self.tag);
+                vec![(LD, at as u32, word)]
+            }
             Kind::Spoof { .. } => vec![], // its filter is above
         };
         // Every check that fails leads to the last line but one.
@@ -680,7 +707,8 @@ mod tests {
     }
     #[test]
     fn every_profile_reaches_its_worker_and_nobody_else() {
-        for ty in [Kind::Icmp { ty: 8, code: 0 }, Kind::Ipip, Kind::Tcp, Kind::Gre, Kind::Bip] {
+        let first = [Kind::Icmp { ty: 8, code: 0 }, Kind::Ipip, Kind::Tcp, Kind::Gre, Kind::Bip];
+        for ty in first.into_iter().chain(Shape::ALL.map(Kind::Shape)) {
             let (c, s) = (end(ty, true), end(ty, false));
             for lane in 0..8u8 {
                 let p = wire(&c, &s, &[DATA, lane, 0, 0, 1, 2, 3]);
@@ -689,7 +717,9 @@ mod tests {
                 for i in 0..4 {
                     assert_eq!(run(&s.filter(i, 4), &p), i == u32::from(lane) % 4, "{ty:?} lane {lane} worker {i}");
                 }
-                if ty != Kind::Tcp {
+                // Where the header says nothing of the direction, the keys do.
+                let silent = |s: Shape| s.word(true, 1) == s.word(false, 1);
+                if ty != Kind::Tcp && !matches!(ty, Kind::Shape(s) if silent(s)) {
                     // Our own packets that come back.
                     assert!(c.strip(&p).is_none() && !run(&c.filter(0, 1), &p));
                 }

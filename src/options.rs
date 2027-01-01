@@ -3,6 +3,7 @@
 //! They live in files of their own (`options/NAME.toml`, `pool/NAME.list`), so that the
 //! tunnel's file keeps its format and an older version can still read it.
 use crate::config::{Role, Secret, Transport, Tunnel};
+use crate::plane::shape::Shape;
 use crate::status::Level;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -546,7 +547,7 @@ pub fn protocol(t: Transport) -> Option<u8> {
         Transport::Gre | Transport::VipGre => 47,
         Transport::Icmp | Transport::VipIcmp => 1,
         Transport::VipBip => 58,
-        _ => return None,
+        _ => return t.shape().map(Shape::protocol),
     })
 }
 
@@ -632,9 +633,12 @@ impl Options {
         }
         if self.error_correction != Correction::default()
             && !matches!(k, Transport::Udp | Transport::Spoof)
+            && k.shape().is_none()
             && !k.is_vip()
         {
-            return Err(format!("{name} has no error correction; TITAN UDP, Spoof and VIP have"));
+            return Err(format!(
+                "{name} has no error correction; TITAN UDP, Spoof, VIP and the other encrypted IP protocols have"
+            ));
         }
         if let Some(n) = &self.interface
             && !valid_interface(n)

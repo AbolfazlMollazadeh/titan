@@ -10,7 +10,7 @@ pub mod seal;
 pub mod wide;
 
 /// Version of the transport, independent of the TITAN version.
-pub const VERSION: &str = "0.1.18";
+pub const VERSION: &str = "0.1.19";
 /// Number both ends give a link, from its own TLS connection.
 pub fn link_id(export: impl Fn(&[u8], &[u8]) -> Result<[u8; 32], String>) -> Result<u64, String> {
     let k = export(b"EXPORTER-titan-hekaton-link-v1", b"")?;

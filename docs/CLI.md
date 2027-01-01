@@ -6,7 +6,7 @@ removal, and **Tunnels and connection test**, which works without the panel:
 1. *This is the IRAN server*: choose a method, give the address of the foreign server and the ports. It shows one **code**.
 2. *This is the FOREIGN server*: paste the code. Nothing else is asked; it says when the tunnel is connected. The code holds the keys of the tunnel: keep it private.
 3. *My tunnels*: status and logs, ports, start, stop, restart, delete, ping and speed through the tunnel.
-4. *Connection test*: start it on both servers, each with the address of the other. It sends 250 kB each way with UDP, ESP, GRE, ICMP, TLS, TCP, IPIP and Bare IP
+4. *Connection test*: start it on both servers, each with the address of the other. It sends 250 kB each way with UDP, ESP, GRE, ICMP, TLS, TCP, WS, HEKATON, IPIP, Bare IP, AH, EtherIP, L2TP, 6in4, SCTP, DCCP, IPComp, UDP-Lite, HIP and MPLS-in-IP
    and shows on both servers what arrived, latency, and which methods suit the line. The same without the menu: `titan conntest PEER_IP` (`--json`, `--wait SECONDS`).
    It uses port 39517 (UDP, TCP) and 39518 (TCP) while it runs; firewalls of the servers must let these and the protocols in, or they count as blocked.
 
@@ -18,7 +18,7 @@ The commands below are what the engine offers to the panel, to scripts and for r
     titan create --transport reverse.tcp --role iran --port 7000 --forward 443,8443
     titan create --transport reverse.tcp --role foreign --server 203.0.113.2 --port 7000 --token -
 
-`ip.udp ip.esp ip.ipip ip.gre ip.rawtcp ip.icmp reverse.tcp reverse.ws reverse.hekaton`, the VIP profiles `vip.udp vip.tcp vip.icmp vip.gre vip.ipip vip.bip`, and `ip.spoof`. `ip.rawtcp` (IP tunnel) and `reverse.tcp` are two different methods and never stand in for each other.
+`ip.udp ip.esp ip.ipip ip.gre ip.rawtcp ip.icmp reverse.tcp reverse.ws reverse.hekaton`, the VIP profiles `vip.udp vip.tcp vip.icmp vip.gre vip.ipip vip.bip`, `ip.spoof`, and for lines that let only some IP protocols through `ip.ah ip.etherip ip.l2tp ip.6in4 ip.sctp ip.dccp ip.ipcomp ip.udplite ip.hip ip.mpls`. `ip.rawtcp` (IP tunnel) and `reverse.tcp` are two different methods and never stand in for each other.
 The names `gre`, `ipip`, `icmp`, `tcp`, `wss` and `hekaton` of older versions mean the same methods as before; `tcp` always is the reverse protocol.
 Protocols of older versions cannot be created any more; `list`, `start`, `stop`, `set`, `backup` and so on work with existing ones.
 

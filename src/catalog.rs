@@ -221,9 +221,38 @@ pub const SPOOF: Method = Method {
     blocked: None,
 };
 
+/// TITAN UDP's sealed packets behind the header of another IP protocol, for lines that let only some
+/// protocols through. After Spoof in number.
+pub const SHAPES: [Method; 10] = [
+    shape(17, "ip.ah", "AH", Transport::Ah, "Header of IPsec AH, IP protocol 51."),
+    shape(18, "ip.etherip", "EtherIP", Transport::Etherip, "Ethernet in IP, IP protocol 97."),
+    shape(19, "ip.l2tp", "L2TP", Transport::L2tp, "L2TP version 3 straight on IP, IP protocol 115."),
+    shape(20, "ip.6in4", "6in4", Transport::Sixin4, "Header of IPv6 in IPv4, IP protocol 41."),
+    shape(21, "ip.sctp", "SCTP", Transport::Sctp, "Data packets of SCTP, IP protocol 132."),
+    shape(22, "ip.dccp", "DCCP", Transport::Dccp, "Data packets of DCCP, IP protocol 33."),
+    shape(23, "ip.ipcomp", "IPComp", Transport::Ipcomp, "Header of IPComp, IP protocol 108. Small."),
+    shape(24, "ip.udplite", "UDP-Lite", Transport::Udplite, "UDP-Lite, IP protocol 136."),
+    shape(25, "ip.hip", "HIP", Transport::Hip, "Header of the Host Identity Protocol, IP protocol 139."),
+    shape(26, "ip.mpls", "MPLS-in-IP", Transport::Mpls, "One MPLS label in IP, IP protocol 137. Small."),
+];
+const fn shape(slot: u8, id: &'static str, name: &'static str, transport: Transport, summary: &'static str) -> Method {
+    Method {
+        slot,
+        id,
+        family: Family::Ip,
+        name,
+        transport: Some(transport),
+        engine: 1,
+        security: "noise-ikpsk2-aes256gcm",
+        place: Place::Userspace,
+        summary,
+        blocked: None,
+    }
+}
+
 /// Everything that can be made and tested.
 pub fn all() -> impl Iterator<Item = &'static Method> {
-    METHODS.iter().chain([&SPOOF]).chain(&VIP)
+    METHODS.iter().chain([&SPOOF]).chain(&SHAPES).chain(&VIP)
 }
 
 /// Why there is no WebSocket without TLS.
@@ -364,7 +393,19 @@ mod tests {
         // No place of an older method moved, and every place is taken once.
         let mut slots: Vec<_> = all().map(|m| m.slot).collect();
         slots.sort_unstable();
-        assert_eq!(slots, (1..=16).collect::<Vec<_>>());
+        assert_eq!(slots, (1..=26).collect::<Vec<_>>());
+    }
+    #[test]
+    fn shapes_are_direct_methods_without_a_port() {
+        for m in &SHAPES {
+            let t = m.transport.unwrap();
+            assert_eq!(serde_json::to_value(t).unwrap(), t.name());
+            assert!(t.is_direct() && !t.is_vip() && t.is_plane() && t.has_session() && t.paired() && t.numbered());
+            assert!(!t.holds(true) && !t.holds(false) && !t.single() && t.usual_port() == Some(51820));
+            assert!(m.encrypted() && creatable(t).is_ok() && m.id == format!("ip.{}", t.name()));
+            assert_eq!(crate::options::protocol(t), t.shape().map(crate::plane::shape::Shape::protocol));
+            assert_eq!((Method::find(m.id).unwrap(), Method::find(t.name()).unwrap()), (m, m));
+        }
     }
     #[test]
     fn raw_tcp_is_not_reverse_tcp() {

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.19 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **Ten more Direct methods**, for lines that let only some IP protocols through: AH (51),
+  EtherIP (97), L2TP (115), 6in4 (41), SCTP (132), DCCP (33), IPComp (108), UDP-Lite (136),
+  HIP (139) and MPLS-in-IP (137). Each carries the encrypted packets of TITAN UDP behind a
+  well-formed header of that protocol; they work between two TITAN servers only and need no open
+  port. In the menu, the panel and `titan create`. Both servers need 0.1.19.
+* **The connection test tries them too**, twenty paths in about a minute. Both servers need
+  0.1.19 for it; an older version is not understood.
+* Fixed: the bandwidth probe of the connection test counted as arrived packets, so a line with
+  losses could be shown as 100 % and GOOD.
+* *Compare* and *Find the best tunnel* leave the ten out unless they are chosen by name.
+
 ## 0.1.18 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **Find the best tunnel** stays as it was: TITAN tries the protocols between your two servers

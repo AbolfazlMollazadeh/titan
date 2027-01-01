@@ -1,6 +1,7 @@
 //! Versioned on-disk configuration: one TOML file per tunnel, mode 0600,
 //! written atomically (temp file, fsync, rename).
 use crate::options::{Options, Side, Socks, parse_pool, pool_text};
+use crate::plane::shape::Shape;
 use crate::ports;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -65,9 +66,41 @@ pub enum Transport {
     /// forged, mutually, as in ParsaKSH/spoof-tunnel. The real peer address is the
     /// destination; the addresses it claims are configured on both ends.
     Spoof,
+    // TITAN UDP's sealed packets behind the header of another IP protocol.
+    Ah,
+    Etherip,
+    L2tp,
+    #[serde(rename = "6in4")]
+    Sixin4,
+    Sctp,
+    Dccp,
+    Ipcomp,
+    Udplite,
+    Hip,
+    Mpls,
 }
 impl Transport {
-    pub const ALL: [(Transport, &'static str); 31] = [
+    /// The header its packets take, for those that are nothing but TITAN UDP behind one.
+    pub fn shape(self) -> Option<Shape> {
+        Some(match self {
+            Self::Ah => Shape::Ah,
+            Self::Etherip => Shape::Etherip,
+            Self::L2tp => Shape::L2tp,
+            Self::Sixin4 => Shape::Sixin4,
+            Self::Sctp => Shape::Sctp,
+            Self::Dccp => Shape::Dccp,
+            Self::Ipcomp => Shape::Ipcomp,
+            Self::Udplite => Shape::Udplite,
+            Self::Hip => Shape::Hip,
+            Self::Mpls => Shape::Mpls,
+            _ => return None,
+        })
+    }
+    /// Has no port, but a number that tells tunnels between the same servers apart.
+    pub fn numbered(self) -> bool {
+        self.shape().is_some() || self.is_vip() && !self.holds(true) && !self.holds(false)
+    }
+    pub const ALL: [(Transport, &'static str); 41] = [
         (Transport::Gre, "gre"),
         (Transport::Gre6, "gre6"),
         (Transport::Ipip, "ipip"),
@@ -99,6 +132,16 @@ impl Transport {
         (Transport::VipGre, "vipgre"),
         (Transport::VipBip, "vipbip"),
         (Transport::Spoof, "spoof"),
+        (Transport::Ah, "ah"),
+        (Transport::Etherip, "etherip"),
+        (Transport::L2tp, "l2tp"),
+        (Transport::Sixin4, "6in4"),
+        (Transport::Sctp, "sctp"),
+        (Transport::Dccp, "dccp"),
+        (Transport::Ipcomp, "ipcomp"),
+        (Transport::Udplite, "udplite"),
+        (Transport::Hip, "hip"),
+        (Transport::Mpls, "mpls"),
     ];
     pub fn name(self) -> &'static str {
         Self::ALL.iter().find(|(t, _)| *t == self).map_or("?", |(_, n)| n)
@@ -123,11 +166,11 @@ impl Transport {
     }
     /// Its packets pass through TITAN's workers.
     pub fn is_plane(self) -> bool {
-        self.is_vip() || matches!(self, Self::Udp | Self::Rawtcp | Self::Icmp | Self::Spoof)
+        self.is_vip() || self.shape().is_some() || matches!(self, Self::Udp | Self::Rawtcp | Self::Icmp | Self::Spoof)
     }
     /// The two ends prove to each other who they are.
     pub fn has_session(self) -> bool {
-        self.is_vip() || matches!(self, Self::Udp | Self::Rawtcp | Self::Esp | Self::Spoof)
+        self.is_vip() || self.shape().is_some() || matches!(self, Self::Udp | Self::Rawtcp | Self::Esp | Self::Spoof)
     }
     /// Links wait ready and carry one user connection each.
     pub fn pooled(self) -> bool {
@@ -143,14 +186,16 @@ impl Transport {
     }
     /// Direct, but with keys that one end makes for both.
     pub fn paired(self) -> bool {
-        self.is_vip() || matches!(self, Self::Wireguard | Self::Udp | Self::Esp | Self::Rawtcp | Self::Spoof)
+        self.is_vip()
+            || self.shape().is_some()
+            || matches!(self, Self::Wireguard | Self::Udp | Self::Esp | Self::Rawtcp | Self::Spoof)
     }
     /// Direct: whether its port is one of this protocol. Profiles without ports use the
     /// number to tell tunnels apart; it blocks nothing.
     pub fn holds(self, udp: bool) -> bool {
         match self {
             Self::Rawtcp | Self::VipTcp => !udp,
-            _ => udp && self.paired() && (!self.is_vip() || self == Self::VipUdp),
+            _ => udp && self.paired() && self.shape().is_none() && (!self.is_vip() || self == Self::VipUdp),
         }
     }
     /// Has a port that can be chosen: of the tunnel, or of its key exchange.
@@ -168,7 +213,9 @@ impl Transport {
     }
     /// The port a direct tunnel gets when none is chosen.
     pub fn usual_port(self) -> Option<u16> {
-        self.udp_port().or((self.is_vip() || matches!(self, Self::Rawtcp | Self::Spoof)).then_some(51820))
+        self.udp_port()
+            .or((self.is_vip() || self.shape().is_some() || matches!(self, Self::Rawtcp | Self::Spoof))
+                .then_some(51820))
     }
     pub fn is_quic(self) -> bool {
         matches!(self, Self::Raptor | Self::Quic)
@@ -198,6 +245,7 @@ impl Transport {
     /// Works, but has seen less use than the others.
     pub fn experimental(self) -> bool {
         self.is_vip()
+            || self.shape().is_some()
             || matches!(
                 self,
                 Self::Hekaton
@@ -241,7 +289,7 @@ impl Transport {
             Self::Rawtcp => 20 + 32 + 2 + 32,
             // Outer header, SPI and number, explicit nonce, up to 5 bytes of trailer, check value.
             Self::Esp => 20 + 8 + 8 + 5 + 16,
-            _ => 0,
+            _ => self.shape().map_or(0, |s| 20 + s.front() as u32 + 32),
         }
     }
 }

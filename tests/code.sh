@@ -18,14 +18,16 @@ printf 'address = "192.0.2.1"\n' >"$W/ir/etc/panel.toml"
 m() { local n=$1; shift; TITAN_RUN=$W/$n/run TITAN_CONFIG=$W/$n/etc TITAN_BIN=$BIN MENU=$HERE/../scripts/menu.sh ns "$n" python3 -c "
 import sys,os; sys.path.insert(0,'$HERE'); import menu
 print(menu.session(dict(os.environ), $1, 60))"; }
-S='Select: '; f=${M%.*} i=${M#*.}
+S='Select a number: '; f=${M%.*} i=${M#*.}
+TP="('Tunnel port',''),"; case $M in direct.[4-9]|direct.1?) TP=;; esac
 case $f in
-  direct)  Q="('$S','1'),('$S','$i'),('IP of the FOREIGN','192.0.2.2')";;
-  reverse) Q="('$S','2'),('$S','$i'),('Tunnel port','')";;
-  vip)     Q="('$S','3'),('$S','$i'),('IP of the FOREIGN','192.0.2.2')";;
-  spoof)   Q="('$S','4'),('IP of the FOREIGN','192.0.2.2'),('of THIS server','203.0.113.5'),('of the FOREIGN server','203.0.113.9')";;
+  direct)  Q="('$S','1'),('$S','$i'),('$S',''),$TP('IP of the FOREIGN','192.0.2.2')";;
+  reverse) Q="('$S','2'),('$S','$i'),('$S',''),$TP";;
+  vip)     Q="('$S','3'),('$S','$i'),('$S',''),$TP('IP of the FOREIGN','192.0.2.2')";;
+  spoof)   Q="('$S','4'),('$S','1'),('$S',''),$TP('IP of the FOREIGN','192.0.2.2')";;
 esac
-o=$(m ir "[('$S','1'),('$S','1'),$Q,('Ports for users',''),('Keep it private',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]") && ok "$M: made on Iran" || { bad "$M Iran: $o"; exit; }
+Q=${Q%,} X=; [ $f != spoof ] || X=",('of THIS (Iran) server','203.0.113.5'),('of the FOREIGN server','203.0.113.9')"
+o=$(m ir "[('$S','1'),('$S','1'),$Q,('Ports for users','')$X,('Make it (y/N): ','y'),('Keep it private',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]") && ok "$M: made on Iran" || { bad "$M Iran: $o"; exit; }
 code=$(grep -oE '^[A-Za-z0-9+/=]{60,}$' <<<"$o"); [ -n "$code" ] && ok "a code of ${#code} characters" || bad "no code: $o"
 o=$(m fo "[('$S','1'),('$S','2'),('Code: ','${code:0:${#code}-9}'),('not complete',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','5')]") && ok 'half a code is refused' || bad "half: $o"
 # As copied from a narrow screen: with line breaks.

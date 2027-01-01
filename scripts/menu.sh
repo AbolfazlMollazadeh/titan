@@ -25,7 +25,7 @@ choose() {
   for x in "$@"; do i=$((i + 1)); item $i "$x"; done; printf '  0. %s\n\n' "${ZLABEL:-Exit}"
   while :; do
     ask 'Select a number' c; [[ -z $c && -n ${CHOOSE_ENTER:-} ]] && { c=1; return; }
-    [[ $c =~ ^[0-9]$ ]] && ((c <= $#)) && return
+    [[ $c =~ ^[0-9]{1,2}$ ]] && c=$((10#$c)) && ((c <= $#)) && return
     printf '  %sPlease enter a number between 0 and %d.%s\n' "$R" $# "$Z"
   done
 }
@@ -140,7 +140,7 @@ code_of() { local x="1|$1"; printf '%s|%s' "$x" "$(printf '%s' "$x" | cksum | cu
 make_tunnel() {
   local tr=${1:-} port='' fwd remote=${2:-} s1='' s2='' ip out name tok kind=direct method='' mode='' modelabel='' ZLABEL=Back
   echo; echo "  ${B}IRAN server${Z} ${D}- you get a code at the end; paste it on the foreign server.${Z}"
-  [[ -n $tr ]] || choose 'Direct   - ESP, TITAN UDP, Raw TCP, ICMP, GRE, IPIP' \
+  [[ -n $tr ]] || choose 'Direct   - ESP, TITAN UDP, Raw TCP, ICMP, GRE, IPIP, AH, L2TP, SCTP and more' \
          'Reverse  - TCP, WS, HEKATON (the foreign server calls Iran)' \
          'VIP      - ICMP, GRE, TCP, UDP, IPIP, Bare IP, encrypted by TITAN' \
          'Spoof    - forged source address'
@@ -152,10 +152,20 @@ make_tunnel() {
   fi
   case $c in
     0) return;;
-    1) ids=(ip.esp ip.udp ip.rawtcp ip.icmp ip.gre ip.ipip)
+    1) ids=(ip.esp ip.udp ip.rawtcp ip.icmp ip.gre ip.ipip ip.ah ip.etherip ip.l2tp ip.6in4 ip.sctp ip.dccp ip.ipcomp ip.udplite ip.hip ip.mpls)
        labels=('ESP       - encrypted by the kernel, needs no open port' 'TITAN UDP - encrypted, one UDP port' \
                'Raw TCP   - encrypted, where UDP is blocked' 'ICMP      - inside ping, not encrypted' \
-               'GRE       - not encrypted' 'IPIP      - not encrypted');;
+               'GRE       - not encrypted' 'IPIP      - not encrypted' \
+               'AH        - header of IPsec AH, protocol 51, encrypted' \
+               'EtherIP   - Ethernet in IP, protocol 97, encrypted' \
+               'L2TP      - directly on IP, protocol 115, encrypted' \
+               '6in4      - IPv6 in IPv4, protocol 41, encrypted' \
+               'SCTP      - protocol 132, encrypted' \
+               'DCCP      - protocol 33, encrypted' \
+               'IPComp    - protocol 108, encrypted' \
+               'UDP-Lite  - protocol 136, encrypted' \
+               'HIP       - protocol 139, encrypted' \
+               'MPLS-in-IP- protocol 137, encrypted');;
     2) ids=(reverse.tcp reverse.ws reverse.hekaton) kind=reverse
        labels=('TCP       - TLS links' 'WS        - WebSocket inside TLS' 'HEKATON   - for long, lossy lines');;
     3) ids=(vip.icmp vip.gre vip.tcp vip.udp vip.ipip vip.bip) kind=vip
@@ -187,7 +197,8 @@ make_tunnel() {
   esac
   # Protocols without a port of their own (ICMP, GRE, IPIP) get none, as in the panel.
   case $tr in
-    ip.icmp|ip.gre|ip.ipip) port='';;
+    # Those with only a number to tell tunnels apart choose a free one by themselves.
+    ip.icmp|ip.gre|ip.ipip|ip.ah|ip.etherip|ip.l2tp|ip.6in4|ip.sctp|ip.dccp|ip.ipcomp|ip.udplite|ip.hip|ip.mpls) port='';;
     reverse.*) ask_tunnel_port 7000 port || return; a+=(--port "$port");;
     *) ask_tunnel_port 51820 port || return; a+=(--port "$port");;
   esac
@@ -283,11 +294,11 @@ join_tunnel() {
 conn_test() {
   local peer best f
   echo; echo "  ${B}Connection test${Z} ${D}- which protocols does the line let through, and how fast is each?${Z}"
-  echo "  ${D}Start it on BOTH servers, each with the IP of the other. It waits until both are there, then takes about 40 seconds and shows the bandwidth of each protocol.${Z}"
+  echo "  ${D}Start it on BOTH servers, each with the IP of the other. It waits until both are there, then takes about a minute and shows the bandwidth of each protocol.${Z}"
   ask 'IP of the OTHER server' peer; [[ -n $peer ]] || return
   f=$(mktemp); echo
   "$T" conntest "$peer" 2>&1 | tee "$f" | sed -u 's/^/  /'
-  best=$(sed -nE 's/^  1\. .*\(([a-z.]+)\)$/\1/p' "$f"); rm -f "$f"
+  best=$(sed -nE 's/^  1\. .*\(([a-z0-9.]+)\)$/\1/p' "$f"); rm -f "$f"
   [[ -n $best ]] || return
   echo; echo "  ${D}On the foreign server you are done here: answer N, then paste the code of the Iran server.${Z}"
   yes "Is this the IRAN server, and make the tunnel with $best now?" && make_tunnel "$best" "$peer"

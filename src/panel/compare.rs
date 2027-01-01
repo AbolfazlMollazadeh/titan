@@ -170,6 +170,11 @@ fn rows(app: &Arc<App>, a: &Ask, iran: End, foreign: End, ci: &Value, cf: &Value
         } else if a.goal.is_some() && !a.open && !m.encrypted() {
             why.push("it does not encrypt".into());
             "skipped"
+        } else if a.transports.is_empty() && m.transport.is_some_and(|t| t.shape().is_some()) {
+            // Ten times TITAN UDP behind another header: whether the line lets it pass is the question,
+            // and the connection test answers that for all of them in a minute.
+            why.push("only when chosen by name; `titan conntest` shows which of these pass".into());
+            "skipped"
         } else if a.transports.is_empty() || a.chose(m) {
             "waiting"
         } else {
@@ -724,7 +729,7 @@ async fn remove(app: &App, e: End, name: &str) -> Result<()> {
 /// observed, not whose fault it is.
 fn seen(p: &Plan, iran: &Value) -> String {
     let t = p.transport;
-    let Some(port) = p.port.filter(|_| !t.is_vip() || t.holds(true) || t.holds(false)) else {
+    let Some(port) = p.port.filter(|_| !t.numbered()) else {
         return format!("No {} packets of the other server got through", catalog::display(t));
     };
     let kind = if p.transport.is_quic() || p.transport.holds(true) { "UDP" } else { "TCP" };

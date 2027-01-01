@@ -245,6 +245,7 @@ pub async fn prepare(t: &Tunnel, d: &Direct, st: &Status) -> Result<Prepared, St
         local: (d.local.is_some()
             || !t.options.pool.is_empty()
             || t.transport.is_vip()
+            || t.transport.shape().is_some()
             || t.transport == Transport::Spoof)
             .then_some(local),
         remote: d.remote,
@@ -695,6 +696,16 @@ async fn carry(
             Transport::VipTcp => b't',
             Transport::VipGre => b'g',
             Transport::VipBip => b'b',
+            Transport::Ah => b'A',
+            Transport::Etherip => b'N',
+            Transport::L2tp => b'L',
+            Transport::Sixin4 => b'6',
+            Transport::Sctp => b'C',
+            Transport::Dccp => b'D',
+            Transport::Ipcomp => b'P',
+            Transport::Udplite => b'V',
+            Transport::Hip => b'H',
+            Transport::Mpls => b'M',
             _ => b'U',
         },
         mtu: mtu as u16,

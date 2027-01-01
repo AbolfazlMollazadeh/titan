@@ -245,13 +245,13 @@ pub async fn plan(app: &Arc<App>, w: &Want) -> std::result::Result<Plan, Refusal
                 let l = x["settings"].as_array().into_iter().flatten().any(|s| s[0] == "port" && s[1] == p.as_str());
                 x["transport"] == t.name() && l
             };
-            t.is_vip() && [iran, foreign].iter().any(|e| existing(app, *e).iter().any(has))
+            t.numbered() && [iran, foreign].iter().any(|e| existing(app, *e).iter().any(has))
         };
         let taken = |p: u64| taken(p) || number(p);
         port = std::iter::once(u64::from(usual))
             .filter(|p| free && !taken(*p))
             .chain(v["alternatives"].as_array().into_iter().flatten().filter_map(Value::as_u64).filter(|p| !taken(*p)))
-            .chain((usual + 1..=u16::MAX).map(u64::from).filter(|p| t.is_vip() && !taken(*p)))
+            .chain((usual + 1..=u16::MAX).map(u64::from).filter(|p| t.numbered() && !taken(*p)))
             .next()
             .map(|p| p as u16);
     }

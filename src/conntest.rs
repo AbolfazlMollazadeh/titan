@@ -7,6 +7,7 @@
 //! passes is enough to bring the whole result to both sides. Then each protocol that passed
 //! gets a short bandwidth probe of its own (1.6 s each way at once), one after another so
 //! they do not share the line; the numbers are a short probe, not a promise.
+use crate::plane::shape::{Shape, Way};
 use crate::{discover, pki, sys};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
@@ -14,12 +15,17 @@ use serde_json::{Value, json};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
 
-const MARK: [u8; 8] = *b"TTNtest1";
+const MARK: [u8; 8] = *b"TTNtest3";
+/// What a packet is for: it only says what arrived, it is one of the counted pieces, or it belongs
+/// to the bandwidth probe, which must not hide what the count found.
+const REPORT: u8 = 0;
+const COUNTED: u8 = 1;
+const BLAST_PIECE: u8 = 2;
 /// Mark, kind, protocol, two stamps, the time between them, and what has arrived of each.
 const SIZE: usize = 8 + 2 + 8 + 8 + 8 + 2 * LINES.len() + 4 * LINES.len();
 /// Pieces of 1000 bytes with each protocol.
@@ -48,6 +54,8 @@ struct Line {
     kind: Kind,
     /// IP protocol; 6 = connections.
     proto: u8,
+    /// Its header is written for every packet, as the tunnel does it.
+    shape: Option<Shape>,
     /// What such packets begin with.
     head: &'static [u8],
     /// The method that goes this way, and where the menu has it.
@@ -55,40 +63,76 @@ struct Line {
     menu: &'static str,
 }
 /// In the order of preference between equals.
-const LINES: [Line; 10] = [
-    Line { name: "UDP", kind: Kind::Raw, proto: 17, head: &[], method: "ip.udp", menu: "Direct > TITAN UDP" },
+const LINES: [Line; 20] = [
+    Line {
+        name: "UDP",
+        kind: Kind::Raw,
+        proto: 17,
+        shape: None,
+        head: &[],
+        method: "ip.udp",
+        menu: "Direct > TITAN UDP",
+    },
     Line {
         name: "ESP",
         kind: Kind::Raw,
         proto: 50,
+        shape: None,
         head: &[0x54, 0x55, 0, 1, 0, 0, 0, 1],
         method: "ip.esp",
         menu: "Direct > ESP",
     },
-    Line { name: "GRE", kind: Kind::Raw, proto: 47, head: &[0, 0, 8, 0], method: "vip.gre", menu: "VIP > GRE" },
+    Line {
+        name: "GRE",
+        kind: Kind::Raw,
+        proto: 47,
+        shape: None,
+        head: &[0, 0, 8, 0],
+        method: "vip.gre",
+        menu: "VIP > GRE",
+    },
     Line {
         name: "ICMP",
         kind: Kind::Raw,
         proto: 1,
+        shape: None,
         head: &[8, 0, 0, 0, 0, 7, 0, 0],
         method: "vip.icmp",
         menu: "VIP > ICMP",
     },
-    Line { name: "TLS", kind: Kind::Tls, proto: 6, head: &[], method: "reverse.tcp", menu: "Reverse > TCP" },
-    Line { name: "WS", kind: Kind::Ws, proto: 6, head: &[], method: "reverse.ws", menu: "Reverse > WS" },
+    Line {
+        name: "TLS",
+        kind: Kind::Tls,
+        proto: 6,
+        shape: None,
+        head: &[],
+        method: "reverse.tcp",
+        menu: "Reverse > TCP",
+    },
+    Line { name: "WS", kind: Kind::Ws, proto: 6, shape: None, head: &[], method: "reverse.ws", menu: "Reverse > WS" },
     Line {
         name: "HEKATON",
         kind: Kind::Hekaton,
         proto: 6,
+        shape: None,
         head: &[],
         method: "reverse.hekaton",
         menu: "Reverse > HEKATON",
     },
-    Line { name: "TCP", kind: Kind::Tcp, proto: 6, head: &[], method: "ip.rawtcp", menu: "Direct > Raw TCP" },
+    Line {
+        name: "TCP",
+        kind: Kind::Tcp,
+        proto: 6,
+        shape: None,
+        head: &[],
+        method: "ip.rawtcp",
+        menu: "Direct > Raw TCP",
+    },
     Line {
         name: "IPIP",
         kind: Kind::Raw,
         proto: 4,
+        shape: None,
         head: &[0x45, 0, 4, 0, 0, 0, 0, 0, 64, 17, 0, 0, 10, 9, 9, 1, 10, 9, 9, 2],
         method: "vip.ipip",
         menu: "VIP > IPIP",
@@ -97,13 +141,31 @@ const LINES: [Line; 10] = [
         name: "Bare IP",
         kind: Kind::Raw,
         proto: 58,
+        shape: None,
         head: &[128, 0, 0, 0, 0, 0, 0, 0],
         method: "vip.bip",
         menu: "VIP > Bare IP",
     },
+    shaped("AH", Shape::Ah, "ip.ah", "Direct > AH"),
+    shaped("EtherIP", Shape::Etherip, "ip.etherip", "Direct > EtherIP"),
+    shaped("L2TP", Shape::L2tp, "ip.l2tp", "Direct > L2TP"),
+    shaped("6in4", Shape::Sixin4, "ip.6in4", "Direct > 6in4"),
+    shaped("SCTP", Shape::Sctp, "ip.sctp", "Direct > SCTP"),
+    shaped("DCCP", Shape::Dccp, "ip.dccp", "Direct > DCCP"),
+    shaped("IPComp", Shape::Ipcomp, "ip.ipcomp", "Direct > IPComp"),
+    shaped("UDP-Lite", Shape::Udplite, "ip.udplite", "Direct > UDP-Lite"),
+    shaped("HIP", Shape::Hip, "ip.hip", "Direct > HIP"),
+    shaped("MPLS-in-IP", Shape::Mpls, "ip.mpls", "Direct > MPLS-in-IP"),
 ];
+const fn shaped(name: &'static str, shape: Shape, method: &'static str, menu: &'static str) -> Line {
+    Line { name, kind: Kind::Raw, proto: shape.protocol(), shape: Some(shape), head: &[], method, menu }
+}
 
 impl Line {
+    /// Bytes before the mark.
+    fn front(&self) -> usize {
+        self.shape.map_or(self.head.len(), Shape::front)
+    }
     fn port(&self) -> u16 {
         PORT + match self.kind {
             Kind::Tls => 1,
@@ -136,6 +198,12 @@ struct One {
 }
 struct Test {
     peer: Ipv4Addr,
+    own: Ipv4Addr,
+    /// The client end, for headers that say the direction: of the two addresses the lower one.
+    client: bool,
+    count: AtomicU32,
+    /// The bandwidth probes run: what arrives now says nothing about loss.
+    probing: AtomicBool,
     start: Instant,
     met: AtomicBool,
     all: [One; LINES.len()],
@@ -150,11 +218,13 @@ impl Test {
     fn now(&self) -> u64 {
         self.start.elapsed().as_micros() as u64 + 1
     }
-    fn packet(&self, i: usize, data: bool) -> Vec<u8> {
+    fn packet(&self, i: usize, what: u8) -> Vec<u8> {
         let (head, one) = (LINES[i].head, &self.all[i]);
+        let front = LINES[i].front();
         let mut b = head.to_vec();
+        b.resize(front, 0);
         b.extend(MARK);
-        b.extend([u8::from(data), i as u8]);
+        b.extend([what, i as u8]);
         let (now, stamp) = (self.now(), one.stamp.load(Relaxed));
         b.extend(now.to_be_bytes());
         b.extend(stamp.to_be_bytes());
@@ -165,10 +235,14 @@ impl Test {
         for o in &self.all {
             b.extend((o.bytes_here.load(Relaxed).min(u64::from(u32::MAX)) as u32).to_be_bytes());
         }
-        if data {
+        if what != REPORT {
             let at = b.len();
-            b.resize(head.len() + PIECE, 0);
+            b.resize(front + PIECE, 0);
             pki::random(&mut b[at..]);
+        }
+        if let Some(s) = LINES[i].shape {
+            let way = Way { from: self.own, to: self.peer, client: self.client, tag: PORT };
+            s.write(&mut b, way, self.count.fetch_add(1, Relaxed));
         }
         if LINES[i].proto == 1 {
             let c = crate::ping::checksum(&b);
@@ -183,8 +257,10 @@ impl Test {
         }
         let long = |at: usize| u64::from_be_bytes(std::array::from_fn(|k| b[at + k]));
         let (one, now) = (&self.all[i], self.now());
-        if b[8] == 1 {
+        if b[8] == COUNTED {
             one.here.fetch_add(1, Relaxed);
+        }
+        if b[8] != REPORT {
             one.bytes_here.fetch_add(PIECE as u64, Relaxed);
         }
         one.at.store(now, Relaxed);
@@ -218,7 +294,7 @@ impl Test {
             let word = u32::from_be_bytes([MARK[0], MARK[1], MARK[2], MARK[3]]);
             let only = [
                 (0xb1, 0, 0, 0), // X = length of the IP header
-                (0x40, 0, 0, l.head.len() as u32),
+                (0x40, 0, 0, l.front() as u32),
                 (0x15, 0, 1, word),
                 (6, 0, 0, u32::MAX),
                 (6, 0, 0, 0),
@@ -248,7 +324,7 @@ impl Test {
                 if LINES[i].proto == 1 && p.get(ip) != Some(&8) {
                     continue;
                 }
-                at = ip + LINES[i].head.len();
+                at = ip + LINES[i].front();
             }
             if let Some(b) = p.get(at..) {
                 self.arrived(i, b);
@@ -257,6 +333,9 @@ impl Test {
     }
     fn count_add(&self, i: usize, bytes: usize) {
         let total = self.all[i].bytes_here.fetch_add(bytes as u64, Relaxed) + bytes as u64;
+        if self.probing.load(Relaxed) {
+            return;
+        }
         self.all[i].here.fetch_max(((total / PIECE as u64) as u16).min(PIECES), Relaxed);
     }
     fn accept(self: &Arc<Self>, i: usize, l: &TcpListener, tls: &Arc<rustls::ServerConfig>) {
@@ -585,8 +664,13 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
         return Err("the connection test needs root".into());
     }
     let own = discover::toward(peer.into())?;
+    let IpAddr::V4(here) = own.local else { return Err("the connection test needs IPv4".into()) };
     let t = Arc::new(Test {
         peer,
+        own: here,
+        client: here < peer,
+        count: AtomicU32::new(1),
+        probing: AtomicBool::new(false),
         start: Instant::now(),
         met: AtomicBool::new(false),
         all: std::array::from_fn(|_| One::default()),
@@ -615,10 +699,10 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
         }
     }
     let to = SocketAddr::new(peer.into(), 0);
-    let send = |data| {
+    let send = |what| {
         for (i, s) in &socks {
             let to = if LINES[*i].proto == 17 { SocketAddr::new(peer.into(), PORT) } else { to };
-            let _ = s.send_to(&t.packet(*i, data), &to.into());
+            let _ = s.send_to(&t.packet(*i, what), &to.into());
         }
     };
     say("Waiting for the other server. Start the same test there now.");
@@ -629,10 +713,10 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
                  If it was, the line or a firewall blocks every protocol in this direction"
             ));
         }
-        send(false);
+        send(REPORT);
         sleep(Duration::from_millis(300));
     }
-    say("The other server is there. Testing protocols, then bandwidth of each (about 40 seconds) ...");
+    say("The other server is there. Testing protocols, then bandwidth of each (about one minute) ...");
     let begin = Instant::now();
     for i in (0..LINES.len()).filter(|i| LINES[*i].proto == 6) {
         let t = t.clone();
@@ -646,17 +730,18 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
     while sent < u32::from(PIECES) {
         let n = sent;
         sent += 1;
-        send(true);
+        send(COUNTED);
         sleep((begin + SEND * n / u32::from(PIECES)).saturating_duration_since(Instant::now()));
     }
     while begin.elapsed() < TOTAL {
-        send(false);
+        send(REPORT);
         sleep(Duration::from_millis(150));
     }
     // Bandwidth probe, one line at a time so they do not share the line.
     // Both servers walk the same slots from when they met; a line that carried
     // nothing either way is skipped but its slot is kept, so they stay in step.
-    for i in 0..LINES.len() {
+    t.probing.store(true, Relaxed);
+    for (i, line) in LINES.iter().enumerate() {
         let slot = begin + TOTAL + SLOT * i as u32;
         sleep(slot.saturating_duration_since(Instant::now()));
         let o = &t.all[i];
@@ -665,7 +750,7 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
         let carried = o.here.load(Relaxed) > 0 || o.there.load(Relaxed) > 0;
         if carried && lock(&o.fault).is_none() {
             let until = slot + BLAST;
-            let blast = if LINES[i].proto == 6 {
+            let blast = if line.proto == 6 {
                 let t = t.clone();
                 spawn(move || {
                     let _ = t.blast_stream(i, until);
@@ -674,13 +759,13 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
                 let (t, sock) = (t.clone(), socks.iter().find(|(k, _)| *k == i).map(|(_, s)| s.clone()));
                 spawn(move || {
                     if let Some(sock) = sock {
-                        let to = if LINES[i].proto == 17 {
+                        let to = if line.proto == 17 {
                             SocketAddr::new(peer.into(), PORT)
                         } else {
                             SocketAddr::new(peer.into(), 0)
                         };
                         while Instant::now() < until {
-                            if sock.send_to(&t.packet(i, true), &to.into()).is_err() {
+                            if sock.send_to(&t.packet(i, BLAST_PIECE), &to.into()).is_err() {
                                 sleep(Duration::from_millis(1));
                             }
                         }
@@ -688,7 +773,7 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
                 })
             };
             while Instant::now() < slot + SLOT {
-                send(false);
+                send(REPORT);
                 sleep(Duration::from_millis(150));
             }
             let _ = blast.join();
@@ -696,7 +781,7 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
             *lock(&o.down_mbps) = Some(down as f64 * 8.0 / BLAST.as_secs_f64() / 1e6);
         } else {
             while Instant::now() < slot + SLOT {
-                send(false);
+                send(REPORT);
                 sleep(Duration::from_millis(150));
             }
         }
@@ -704,7 +789,7 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
     // Bring the last counts over, so upload numbers are what arrived there.
     let exchange_until = begin + TOTAL + SLOT * LINES.len() as u32 + EXCHANGE;
     while Instant::now() < exchange_until {
-        send(false);
+        send(REPORT);
         sleep(Duration::from_millis(150));
     }
     let nat = own.private && !discover::is_private(peer.into());
@@ -763,6 +848,10 @@ mod tests {
     fn packets_carry_the_result() {
         let new = || Test {
             peer: Ipv4Addr::LOCALHOST,
+            own: Ipv4Addr::LOCALHOST,
+            client: true,
+            count: AtomicU32::new(1),
+            probing: AtomicBool::new(false),
             start: Instant::now(),
             met: AtomicBool::new(false),
             all: std::array::from_fn(|_| One::default()),
@@ -770,19 +859,23 @@ mod tests {
         let (a, b) = (new(), new());
         b.all[9].here.store(200, Relaxed);
         for (i, l) in LINES.iter().enumerate() {
-            let p = b.packet(i, true);
-            assert_eq!(p.len(), l.head.len() + PIECE);
-            a.arrived(i, &p[l.head.len()..]);
-            assert_eq!((a.all[i].here.load(Relaxed), b.packet(i, false).len()), (1, l.head.len() + SIZE));
+            let p = b.packet(i, COUNTED);
+            assert_eq!(p.len(), l.front() + PIECE);
+            a.arrived(i, &p[l.front()..]);
+            assert_eq!((a.all[i].here.load(Relaxed), b.packet(i, REPORT).len()), (1, l.front() + SIZE));
             // And back: b learns what has arrived, and how long it took.
-            b.arrived(i, &a.packet(i, false)[l.head.len()..]);
+            b.arrived(i, &a.packet(i, REPORT)[l.front()..]);
             assert_eq!((b.all[i].there.load(Relaxed), b.all[i].here.load(Relaxed)), (1, if i == 9 { 200 } else { 0 }));
             assert_eq!(lock(&b.all[i].rtt).len(), 1);
         }
         assert_eq!(a.all[9].there.load(Relaxed), 200);
         // Strange packets count for nothing.
-        a.arrived(0, b"TTNtest1");
-        a.arrived(1, &b.packet(0, true));
+        a.arrived(0, b"TTNtest3");
+        let before = a.all[2].here.load(Relaxed);
+        a.arrived(2, &b.packet(2, BLAST_PIECE)[LINES[2].front()..]);
+        assert_eq!(a.all[2].here.load(Relaxed), before);
+        assert!(a.all[2].bytes_here.load(Relaxed) >= PIECE as u64);
+        a.arrived(1, &b.packet(0, COUNTED));
         assert_eq!((a.all[0].here.load(Relaxed), a.all[1].here.load(Relaxed)), (1, 1));
     }
     #[test]
@@ -792,7 +885,7 @@ mod tests {
         assert_eq!(ws_accept(head).unwrap(), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
         assert_eq!(ws_frame(&[0x82, 0x83, 1, 2, 3, 4, 9, 9, 9]), Some((3, 9)));
         assert_eq!(ws_frame(&[0x82, 0x7e, 0]), None);
-        assert_eq!(LINES.len(), 10);
+        assert_eq!(LINES.len(), 20);
         assert!(LINES.iter().any(|l| l.method == "reverse.ws"));
         assert!(LINES.iter().any(|l| l.method == "reverse.hekaton"));
     }
