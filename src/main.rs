@@ -544,7 +544,10 @@ fn run_conntest(ip: &str, opts: &[&str], json_out: bool) -> Result<(), String> {
     }
     let rows = v["lines"].as_array().cloned().unwrap_or_default();
     let ms = |x: &Value| x.as_f64().map_or("-".into(), |x| format!("{x:.0} ms"));
-    println!("\n{:<9}{:>8}{:>8}{:>9}{:>9}   RESULT", "LINE", "SENT", "RECV", "PING", "JITTER");
+    println!(
+        "\n{:<9}{:>7}{:>7}{:>9}{:>9}{:>11}{:>11}   RESULT",
+        "LINE", "SENT", "RECV", "PING", "JITTER", "DOWN Mbps", "UP Mbps"
+    );
     for r in &rows {
         let word = text(&r["result"]);
         let color = match word.as_str() {
@@ -553,18 +556,25 @@ fn run_conntest(ip: &str, opts: &[&str], json_out: bool) -> Result<(), String> {
             _ => "31",
         };
         let share = |k: &str| format!("{:.0}%", r[k].as_f64().unwrap_or(0.0));
+        let mbps = |k: &str| r[k].as_f64().map_or("-".into(), |x| format!("{x:.1}"));
         println!(
-            "{:<9}{:>8}{:>8}{:>9}{:>9}   {}{}",
+            "{:<9}{:>7}{:>7}{:>9}{:>9}{:>11}{:>11}   {}{}",
             text(&r["line"]),
             share("to_other"),
             share("from_other"),
             ms(&r["rtt_ms"]),
             ms(&r["jitter_ms"]),
+            mbps("down_mbps"),
+            mbps("up_mbps"),
             paint(color, &word),
             r["fault"].as_str().map_or(String::new(), |f| format!("  ({f})")),
         );
     }
     println!("\nSENT: arrived at the other server. RECV: arrived here.");
+    println!("DOWN/UP: short 1.6 s bandwidth probe per protocol, both ways at once; a guide, not a promise.");
+    for r in rows.iter().filter(|r| r["down_mbps"].is_null() && r["bandwidth_note"].is_string()) {
+        println!("{}: no bandwidth number - {}.", text(&r["line"]), text(&r["bandwidth_note"]));
+    }
     for r in rows.iter().filter(|r| r["note"].is_string() && r["result"] == "GOOD") {
         println!("{} passes, but cannot be used: {}.", text(&r["line"]), text(&r["note"]));
     }

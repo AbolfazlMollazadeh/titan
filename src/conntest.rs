@@ -4,7 +4,9 @@
 //! exchanged by hand. Both call on every protocol until they hear each other, then each sends
 //! 250 kB with every one of them for ten seconds: many filters let the first packets pass and
 //! freeze the rest. Every packet also says what has arrived so far, so that one protocol that
-//! passes is enough to bring the whole result to both sides.
+//! passes is enough to bring the whole result to both sides. Then each protocol that passed
+//! gets a short bandwidth probe of its own (1.6 s each way at once), one after another so
+//! they do not share the line; the numbers are a short probe, not a promise.
 use crate::{discover, pki, sys};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
@@ -19,7 +21,7 @@ use std::time::{Duration, Instant};
 
 const MARK: [u8; 8] = *b"TTNtest1";
 /// Mark, kind, protocol, two stamps, the time between them, and what has arrived of each.
-const SIZE: usize = 8 + 2 + 8 + 8 + 8 + 2 * LINES.len();
+const SIZE: usize = 8 + 2 + 8 + 8 + 8 + 2 * LINES.len() + 4 * LINES.len();
 /// Pieces of 1000 bytes with each protocol.
 const PIECES: u16 = 250;
 const PIECE: usize = 1000;
@@ -28,9 +30,22 @@ pub const PORT: u16 = 39517;
 /// Whole time after the two servers have met: sending, and bringing the results over.
 const SEND: Duration = Duration::from_secs(10);
 const TOTAL: Duration = Duration::from_secs(15);
+/// Bandwidth probe: one slot per line, blasting for most of it.
+const SLOT: Duration = Duration::from_secs(2);
+const BLAST: Duration = Duration::from_millis(1600);
+const EXCHANGE: Duration = Duration::from_secs(2);
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Raw,
+    Tcp,
+    Tls,
+    Ws,
+    Hekaton,
+}
 struct Line {
     name: &'static str,
+    kind: Kind,
     /// IP protocol; 6 = connections.
     proto: u8,
     /// What such packets begin with.
@@ -40,22 +55,67 @@ struct Line {
     menu: &'static str,
 }
 /// In the order of preference between equals.
-const LINES: [Line; 8] = [
-    Line { name: "UDP", proto: 17, head: &[], method: "ip.udp", menu: "Direct > TITAN UDP" },
-    Line { name: "ESP", proto: 50, head: &[0x54, 0x55, 0, 1, 0, 0, 0, 1], method: "ip.esp", menu: "Direct > ESP" },
-    Line { name: "GRE", proto: 47, head: &[0, 0, 8, 0], method: "vip.gre", menu: "VIP > GRE" },
-    Line { name: "ICMP", proto: 1, head: &[8, 0, 0, 0, 0, 7, 0, 0], method: "vip.icmp", menu: "VIP > ICMP" },
-    Line { name: "TLS", proto: 6, head: &[], method: "reverse.tcp", menu: "Reverse > TCP" },
-    Line { name: "TCP", proto: 6, head: &[], method: "ip.rawtcp", menu: "Direct > Raw TCP" },
+const LINES: [Line; 10] = [
+    Line { name: "UDP", kind: Kind::Raw, proto: 17, head: &[], method: "ip.udp", menu: "Direct > TITAN UDP" },
+    Line {
+        name: "ESP",
+        kind: Kind::Raw,
+        proto: 50,
+        head: &[0x54, 0x55, 0, 1, 0, 0, 0, 1],
+        method: "ip.esp",
+        menu: "Direct > ESP",
+    },
+    Line { name: "GRE", kind: Kind::Raw, proto: 47, head: &[0, 0, 8, 0], method: "vip.gre", menu: "VIP > GRE" },
+    Line {
+        name: "ICMP",
+        kind: Kind::Raw,
+        proto: 1,
+        head: &[8, 0, 0, 0, 0, 7, 0, 0],
+        method: "vip.icmp",
+        menu: "VIP > ICMP",
+    },
+    Line { name: "TLS", kind: Kind::Tls, proto: 6, head: &[], method: "reverse.tcp", menu: "Reverse > TCP" },
+    Line { name: "WS", kind: Kind::Ws, proto: 6, head: &[], method: "reverse.ws", menu: "Reverse > WS" },
+    Line {
+        name: "HEKATON",
+        kind: Kind::Hekaton,
+        proto: 6,
+        head: &[],
+        method: "reverse.hekaton",
+        menu: "Reverse > HEKATON",
+    },
+    Line { name: "TCP", kind: Kind::Tcp, proto: 6, head: &[], method: "ip.rawtcp", menu: "Direct > Raw TCP" },
     Line {
         name: "IPIP",
+        kind: Kind::Raw,
         proto: 4,
         head: &[0x45, 0, 4, 0, 0, 0, 0, 0, 64, 17, 0, 0, 10, 9, 9, 1, 10, 9, 9, 2],
         method: "vip.ipip",
         menu: "VIP > IPIP",
     },
-    Line { name: "Bare IP", proto: 58, head: &[128, 0, 0, 0, 0, 0, 0, 0], method: "vip.bip", menu: "VIP > Bare IP" },
+    Line {
+        name: "Bare IP",
+        kind: Kind::Raw,
+        proto: 58,
+        head: &[128, 0, 0, 0, 0, 0, 0, 0],
+        method: "vip.bip",
+        menu: "VIP > Bare IP",
+    },
 ];
+
+impl Line {
+    fn port(&self) -> u16 {
+        PORT + match self.kind {
+            Kind::Tls => 1,
+            Kind::Ws => 2,
+            Kind::Hekaton => 3,
+            _ => 0,
+        }
+    }
+    fn tls(&self) -> bool {
+        matches!(self.kind, Kind::Tls | Kind::Ws | Kind::Hekaton)
+    }
+}
 
 #[derive(Default)]
 struct One {
@@ -66,6 +126,11 @@ struct One {
     stamp: AtomicU64,
     at: AtomicU64,
     rtt: Mutex<Vec<f64>>,
+    /// Data bytes arrived here, and ours that arrived there (as the other side reports).
+    bytes_here: AtomicU64,
+    bytes_there: AtomicU64,
+    down_mbps: Mutex<Option<f64>>,
+    up_from: AtomicU64,
     /// Why this server cannot test it.
     fault: Mutex<Option<String>>,
 }
@@ -97,6 +162,9 @@ impl Test {
         for o in &self.all {
             b.extend(o.here.load(Relaxed).to_be_bytes());
         }
+        for o in &self.all {
+            b.extend((o.bytes_here.load(Relaxed).min(u64::from(u32::MAX)) as u32).to_be_bytes());
+        }
         if data {
             let at = b.len();
             b.resize(head.len() + PIECE, 0);
@@ -117,6 +185,7 @@ impl Test {
         let (one, now) = (&self.all[i], self.now());
         if b[8] == 1 {
             one.here.fetch_add(1, Relaxed);
+            one.bytes_here.fetch_add(PIECE as u64, Relaxed);
         }
         one.at.store(now, Relaxed);
         one.stamp.store(long(10), Relaxed);
@@ -130,6 +199,8 @@ impl Test {
         for (k, o) in self.all.iter().enumerate() {
             let n = u16::from_be_bytes([b[34 + 2 * k], b[35 + 2 * k]]);
             o.there.fetch_max(n.min(PIECES), Relaxed);
+            let at = 34 + 2 * LINES.len() + 4 * k;
+            o.bytes_there.fetch_max(u64::from(u32::from_be_bytes(std::array::from_fn(|j| b[at + j]))), Relaxed);
         }
         self.met.store(true, Relaxed);
     }
@@ -184,8 +255,9 @@ impl Test {
             }
         }
     }
-    fn count(&self, i: usize, bytes: usize) {
-        self.all[i].here.fetch_max(((bytes / PIECE) as u16).min(PIECES), Relaxed);
+    fn count_add(&self, i: usize, bytes: usize) {
+        let total = self.all[i].bytes_here.fetch_add(bytes as u64, Relaxed) + bytes as u64;
+        self.all[i].here.fetch_max(((total / PIECE as u64) as u16).min(PIECES), Relaxed);
     }
     fn accept(self: &Arc<Self>, i: usize, l: &TcpListener, tls: &Arc<rustls::ServerConfig>) {
         for s in l.incoming() {
@@ -198,51 +270,245 @@ impl Test {
             }
             let (t, tls) = (self.clone(), tls.clone());
             spawn(move || {
-                let _ = s.set_read_timeout(Some(TOTAL));
-                let _ = s.set_write_timeout(Some(TOTAL));
-                let (mut b, mut n) = ([0u8; 16384], 0);
+                let limit = TOTAL + SLOT * LINES.len() as u32 + EXCHANGE + Duration::from_secs(5);
+                let _ = s.set_read_timeout(Some(limit));
+                let _ = s.set_write_timeout(Some(limit));
+                let mut b = [0u8; 65536];
                 let mut conn = None;
-                if LINES[i].name == "TLS" {
+                if LINES[i].tls() {
                     let Ok(c) = rustls::ServerConnection::new(tls) else { return };
                     conn = Some(c);
                 }
-                while let Ok(k @ 1..) = match &mut conn {
-                    Some(c) => rustls::Stream::new(c, &mut s).read(&mut b),
-                    None => s.read(&mut b),
-                } {
-                    n += k;
-                    t.count(i, n);
+                // Read through TLS when there is TLS, plain otherwise.
+                macro_rules! read {
+                    ($buf:expr) => {
+                        match &mut conn {
+                            Some(c) => rustls::Stream::new(c, &mut s).read($buf),
+                            None => s.read($buf),
+                        }
+                    };
+                }
+                if LINES[i].kind == Kind::Ws {
+                    // WebSocket upgrade, then count binary frame payloads.
+                    let mut head = Vec::new();
+                    let mut one = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && head.len() < 8192 {
+                        match read!(&mut one) {
+                            Ok(1) => head.push(one[0]),
+                            _ => return,
+                        }
+                    }
+                    let Some(accept) = ws_accept(&head) else { return };
+                    let reply = format!(
+                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+                    );
+                    let wrote = match &mut conn {
+                        Some(c) => rustls::Stream::new(c, &mut s).write_all(reply.as_bytes()),
+                        None => s.write_all(reply.as_bytes()),
+                    };
+                    if wrote.is_err() {
+                        return;
+                    }
+                    let mut pending: Vec<u8> = Vec::new();
+                    loop {
+                        match read!(&mut b) {
+                            Ok(k @ 1..) => {
+                                pending.extend_from_slice(&b[..k]);
+                                while let Some((payload, used)) = ws_frame(&pending) {
+                                    t.count_add(i, payload);
+                                    pending.drain(..used);
+                                }
+                                if pending.len() > 1 << 20 {
+                                    return;
+                                }
+                            }
+                            _ => return,
+                        }
+                    }
+                }
+                while let Ok(k @ 1..) = read!(&mut b) {
+                    t.count_add(i, k);
                 }
             });
         }
     }
-    /// 250 kB over one connection; a second one if it breaks.
+    /// 250 kB over one connection, paced; a second one if it breaks.
     fn call(&self, i: usize, until: Instant) -> io::Result<()> {
+        self.stream(i, until, true)
+    }
+    /// Bandwidth probe: as much as the line takes until `until`.
+    fn blast_stream(&self, i: usize, until: Instant) -> io::Result<()> {
+        self.stream(i, until, false)
+    }
+    fn stream(&self, i: usize, until: Instant, paced: bool) -> io::Result<()> {
         let left = || until.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
-        let tls = LINES[i].name == "TLS";
-        let to = SocketAddr::new(self.peer.into(), PORT + u16::from(tls));
+        let to = SocketAddr::new(self.peer.into(), LINES[i].port());
         let t = Instant::now();
         let mut s = TcpStream::connect_timeout(&to, left().min(Duration::from_secs(4)))?;
-        lock(&self.all[i].rtt).push(t.elapsed().as_secs_f64() * 1e3);
+        if paced {
+            lock(&self.all[i].rtt).push(t.elapsed().as_secs_f64() * 1e3);
+        }
         s.set_write_timeout(Some(left()))?;
         s.set_read_timeout(Some(left()))?;
-        let mut b = vec![0u8; PIECE * 10];
+        let mut b = vec![0u8; if paced { PIECE * 10 } else { 65536 }];
         pki::random(&mut b);
-        let mut c = tls.then(client).transpose()?;
-        for _ in 0..PIECES / 10 {
-            match &mut c {
-                Some(c) => rustls::Stream::new(c, &mut s).write_all(&b)?,
-                None => s.write_all(&b)?,
+        let mut c = LINES[i].tls().then(client).transpose()?;
+        macro_rules! write {
+            ($buf:expr) => {
+                match &mut c {
+                    Some(c) => rustls::Stream::new(c, &mut s).write_all($buf),
+                    None => s.write_all($buf),
+                }
+            };
+        }
+        if LINES[i].kind == Kind::Ws {
+            let mut key = [0u8; 16];
+            pki::random(&mut key);
+            use base64::Engine as _;
+            let req = format!(
+                "GET / HTTP/1.1\r\nHost: titan\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n\r\n",
+                base64::engine::general_purpose::STANDARD.encode(key)
+            );
+            write!(req.as_bytes())?;
+            // Read the 101 answer head.
+            let mut head = Vec::new();
+            let mut one = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && head.len() < 8192 {
+                let k = match &mut c {
+                    Some(c) => rustls::Stream::new(c, &mut s).read(&mut one)?,
+                    None => s.read(&mut one)?,
+                };
+                if k == 0 {
+                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "websocket upgrade refused"));
+                }
+                head.push(one[0]);
             }
-            // Filters that look at the first packets only are no problem; those that stop
-            // a connection that goes on are.
-            sleep(Duration::from_millis(200));
+            if !head.starts_with(b"HTTP/1.1 101") {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "websocket upgrade refused"));
+            }
+        }
+        let frame = |payload: &[u8]| -> Vec<u8> {
+            if LINES[i].kind != Kind::Ws {
+                return payload.to_vec();
+            }
+            // Masked binary frame, as a client must send.
+            let mask = [0x54u8, 0x54, 0x4e, 0x31];
+            let mut f = vec![0x82u8];
+            match payload.len() {
+                n if n < 126 => f.push(0x80 | n as u8),
+                n if n <= 0xffff => {
+                    f.push(0x80 | 126);
+                    f.extend((n as u16).to_be_bytes());
+                }
+                n => {
+                    f.push(0x80 | 127);
+                    f.extend((n as u64).to_be_bytes());
+                }
+            }
+            f.extend(mask);
+            f.extend(payload.iter().enumerate().map(|(k, x)| x ^ mask[k % 4]));
+            f
+        };
+        if paced {
+            for _ in 0..PIECES / 10 {
+                write!(&frame(&b))?;
+                // Filters that look at the first packets only are no problem; those that stop
+                // a connection that goes on are.
+                sleep(Duration::from_millis(200));
+            }
+        } else {
+            let chunk = frame(&b[..16384]);
+            while Instant::now() < until {
+                write!(&chunk)?;
+            }
         }
         // What is still on its way arrives while this waits.
-        s.shutdown(std::net::Shutdown::Write)?;
+        let _ = s.shutdown(std::net::Shutdown::Write);
         let _ = s.read(&mut b);
         Ok(())
     }
+}
+
+/// Sec-WebSocket-Accept for an upgrade request head, if it carries a key.
+fn ws_accept(head: &[u8]) -> Option<String> {
+    use base64::Engine as _;
+    let text = std::str::from_utf8(head).ok()?;
+    let key = text.lines().find_map(|l| {
+        let (name, value) = l.split_once(':')?;
+        name.eq_ignore_ascii_case("sec-websocket-key").then(|| value.trim())
+    })?;
+    let mut data = key.as_bytes().to_vec();
+    data.extend(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    Some(base64::engine::general_purpose::STANDARD.encode(sha1(&data)))
+}
+
+/// One WebSocket frame at the front of `b`: payload length and bytes used.
+fn ws_frame(b: &[u8]) -> Option<(usize, usize)> {
+    if b.len() < 2 {
+        return None;
+    }
+    let masked = b[1] & 0x80 != 0;
+    let (mut len, mut at) = (usize::from(b[1] & 0x7f), 2usize);
+    if len == 126 {
+        if b.len() < at + 2 {
+            return None;
+        }
+        len = usize::from(u16::from_be_bytes([b[at], b[at + 1]]));
+        at += 2;
+    } else if len == 127 {
+        if b.len() < at + 8 {
+            return None;
+        }
+        len = u64::from_be_bytes(std::array::from_fn(|k| b[at + k])) as usize;
+        at += 8;
+    }
+    if masked {
+        at += 4;
+    }
+    (b.len() >= at + len).then_some((len, at + len))
+}
+
+/// SHA-1, only for the WebSocket handshake.
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let (mut h0, mut h1, mut h2, mut h3, mut h4): (u32, u32, u32, u32, u32) =
+        (0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0);
+    let mut msg = data.to_vec();
+    let bits = (data.len() as u64) * 8;
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend(bits.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for (i, word) in chunk.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes(std::array::from_fn(|k| word[k]));
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
+        for (i, &x) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5A827999),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let tmp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(x);
+            (e, d, c, b, a) = (d, c, b.rotate_left(30), a, tmp);
+        }
+        h0 = h0.wrapping_add(a);
+        h1 = h1.wrapping_add(b);
+        h2 = h2.wrapping_add(c);
+        h3 = h3.wrapping_add(d);
+        h4 = h4.wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (i, h) in [h0, h1, h2, h3, h4].iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&h.to_be_bytes());
+    }
+    out
 }
 
 /// Says nothing secret and hears nothing: whose certificate it is does not matter here.
@@ -328,7 +594,7 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
     let (mut socks, tls) = (vec![], server()?);
     for (i, l) in LINES.iter().enumerate() {
         if l.proto == 6 {
-            let port = PORT + u16::from(l.name == "TLS");
+            let port = l.port();
             match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
                 Ok(s) => drop(spawn({
                     let (t, tls) = (t.clone(), tls.clone());
@@ -366,7 +632,7 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
         send(false);
         sleep(Duration::from_millis(300));
     }
-    say("The other server is there. Testing for 15 seconds ...");
+    say("The other server is there. Testing protocols, then bandwidth of each (about 40 seconds) ...");
     let begin = Instant::now();
     for i in (0..LINES.len()).filter(|i| LINES[*i].proto == 6) {
         let t = t.clone();
@@ -384,6 +650,60 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
         sleep((begin + SEND * n / u32::from(PIECES)).saturating_duration_since(Instant::now()));
     }
     while begin.elapsed() < TOTAL {
+        send(false);
+        sleep(Duration::from_millis(150));
+    }
+    // Bandwidth probe, one line at a time so they do not share the line.
+    // Both servers walk the same slots from when they met; a line that carried
+    // nothing either way is skipped but its slot is kept, so they stay in step.
+    for i in 0..LINES.len() {
+        let slot = begin + TOTAL + SLOT * i as u32;
+        sleep(slot.saturating_duration_since(Instant::now()));
+        let o = &t.all[i];
+        o.up_from.store(o.bytes_there.load(Relaxed), Relaxed);
+        let down_from = o.bytes_here.load(Relaxed);
+        let carried = o.here.load(Relaxed) > 0 || o.there.load(Relaxed) > 0;
+        if carried && lock(&o.fault).is_none() {
+            let until = slot + BLAST;
+            let blast = if LINES[i].proto == 6 {
+                let t = t.clone();
+                spawn(move || {
+                    let _ = t.blast_stream(i, until);
+                })
+            } else {
+                let (t, sock) = (t.clone(), socks.iter().find(|(k, _)| *k == i).map(|(_, s)| s.clone()));
+                spawn(move || {
+                    if let Some(sock) = sock {
+                        let to = if LINES[i].proto == 17 {
+                            SocketAddr::new(peer.into(), PORT)
+                        } else {
+                            SocketAddr::new(peer.into(), 0)
+                        };
+                        while Instant::now() < until {
+                            if sock.send_to(&t.packet(i, true), &to.into()).is_err() {
+                                sleep(Duration::from_millis(1));
+                            }
+                        }
+                    }
+                })
+            };
+            while Instant::now() < slot + SLOT {
+                send(false);
+                sleep(Duration::from_millis(150));
+            }
+            let _ = blast.join();
+            let down = o.bytes_here.load(Relaxed).saturating_sub(down_from);
+            *lock(&o.down_mbps) = Some(down as f64 * 8.0 / BLAST.as_secs_f64() / 1e6);
+        } else {
+            while Instant::now() < slot + SLOT {
+                send(false);
+                sleep(Duration::from_millis(150));
+            }
+        }
+    }
+    // Bring the last counts over, so upload numbers are what arrived there.
+    let exchange_until = begin + TOTAL + SLOT * LINES.len() as u32 + EXCHANGE;
+    while Instant::now() < exchange_until {
         send(false);
         sleep(Duration::from_millis(150));
     }
@@ -409,12 +729,25 @@ pub fn run(peer: Ipv4Addr, wait: Duration, say: impl Fn(&str)) -> Result<Value, 
         // IPsec does not pass through address translation.
         let note = if l.proto == 50 && nat { Some("this server is behind NAT".into()) } else { missing(l.method) };
         let usable = rank < 2 && fault.is_none() && note.is_none();
+        let down = *lock(&o.down_mbps);
+        let up_bytes = o.bytes_there.load(Relaxed).saturating_sub(o.up_from.load(Relaxed));
+        let up = down.map(|_| up_bytes as f64 * 8.0 / BLAST.as_secs_f64() / 1e6);
+        let bandwidth_note = if fault.is_some() {
+            Some("not tested here".to_string())
+        } else if down.is_none() {
+            Some("nothing passed, so no bandwidth to measure".to_string())
+        } else if l.kind == Kind::Hekaton {
+            Some("short probe of its TLS link; the express lane is not probed".to_string())
+        } else {
+            Some("short 1.6 s probe, both ways at once".to_string())
+        };
         rows.push((
             (rank, i),
             json!({
                 "line": l.name, "to_other": there, "from_other": here, "rtt_ms": ping,
                 "jitter_ms": ping.filter(|_| r.len() > 1).map(|_| jitter), "result": word, "fault": fault,
                 "method": l.method, "menu": l.menu, "usable": usable, "note": note,
+                "down_mbps": down, "up_mbps": up, "bandwidth_note": bandwidth_note,
             }),
         ));
     }
@@ -435,7 +768,7 @@ mod tests {
             all: std::array::from_fn(|_| One::default()),
         };
         let (a, b) = (new(), new());
-        b.all[7].here.store(200, Relaxed);
+        b.all[9].here.store(200, Relaxed);
         for (i, l) in LINES.iter().enumerate() {
             let p = b.packet(i, true);
             assert_eq!(p.len(), l.head.len() + PIECE);
@@ -443,14 +776,25 @@ mod tests {
             assert_eq!((a.all[i].here.load(Relaxed), b.packet(i, false).len()), (1, l.head.len() + SIZE));
             // And back: b learns what has arrived, and how long it took.
             b.arrived(i, &a.packet(i, false)[l.head.len()..]);
-            assert_eq!((b.all[i].there.load(Relaxed), b.all[i].here.load(Relaxed)), (1, if i == 7 { 200 } else { 0 }));
+            assert_eq!((b.all[i].there.load(Relaxed), b.all[i].here.load(Relaxed)), (1, if i == 9 { 200 } else { 0 }));
             assert_eq!(lock(&b.all[i].rtt).len(), 1);
         }
-        assert_eq!(a.all[7].there.load(Relaxed), 200);
+        assert_eq!(a.all[9].there.load(Relaxed), 200);
         // Strange packets count for nothing.
         a.arrived(0, b"TTNtest1");
         a.arrived(1, &b.packet(0, true));
         assert_eq!((a.all[0].here.load(Relaxed), a.all[1].here.load(Relaxed)), (1, 1));
+    }
+    #[test]
+    fn websocket_handshake_and_frames() {
+        // The example from RFC 6455.
+        let head = b"GET / HTTP/1.1\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        assert_eq!(ws_accept(head).unwrap(), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        assert_eq!(ws_frame(&[0x82, 0x83, 1, 2, 3, 4, 9, 9, 9]), Some((3, 9)));
+        assert_eq!(ws_frame(&[0x82, 0x7e, 0]), None);
+        assert_eq!(LINES.len(), 10);
+        assert!(LINES.iter().any(|l| l.method == "reverse.ws"));
+        assert!(LINES.iter().any(|l| l.method == "reverse.hekaton"));
     }
     #[test]
     fn words() {
