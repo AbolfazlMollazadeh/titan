@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.17 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **A second Direct or VIP tunnel with the same method to the same server works.** It failed with
+  *tunnel subnet ... conflicts with ...*. The next free inner network and tunnel port are now
+  chosen by themselves, and the code carries them to the foreign server. Updating the Iran server is enough.
+
 ## 0.1.16 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **A tunnel from the menu now takes one code.** *Tunnels* asks where you are: on the Iran server

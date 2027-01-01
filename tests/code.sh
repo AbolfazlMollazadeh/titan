@@ -33,4 +33,12 @@ wrapped=$(fold -w 40 <<<"$code" | paste -sd'~' | sed 's/~/\\n/g')
 o=$(m fo "[('$S','1'),('$S','2'),('Code: ','$wrapped'),('Connected: ',None),('Press Enter',''),('$S','3'),('Which one','1'),('$S','1'),('Connected',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]") && ok "the code alone connects it${BLOCK:+, with $BLOCK blocked}" || { bad "foreign: $o"; t ir logs | tail -8; t fo logs | tail -8; }
 n=$(t ir list | sed -nE 's/^1\.[[:space:]]+([A-Za-z0-9_-]+).*/\1/p'); check 'Iran says so too' wait_state ir "$n" Connected
 check 'a user gets through port 443' ns us timeout 30 python3 "$HERE/traffic.py" tcp 198.51.100.1 443 3 300000
+if [ -n "${TWICE:-}" ]; then
+  # A second one with the same method to the same server.
+  o=$(m ir "[('$S','1'),('$S','1'),$Q,('Ports for users','2020=443'),('Keep it private',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]") && ok 'a second one to the same server' || bad "second: $o"
+  code=$(grep -oE '^[A-Za-z0-9+/=]{60,}$' <<<"$o")
+  m fo "[('$S','1'),('$S','2'),('Code: ','$code'),('Connected: ',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','0')]" >"$W/2" && ok 'connects as well' || { bad "second foreign: $(cat "$W/2")"; t ir logs | tail -8; t fo logs | tail -8; }
+  check 'a user gets through its port' ns us timeout 30 python3 "$HERE/traffic.py" tcp 198.51.100.1 2020 3 300000
+  check 'and still through the first one' ns us timeout 30 python3 "$HERE/traffic.py" tcp 198.51.100.1 443 3 300000
+fi
 if [ -n "${HOLD:-}" ]; then sleep "$HOLD"; check "still up after $HOLD s" wait_state ir "$n" Connected 2; check 'without a disconnect' bash -c "[ \$(grep -c 'went silent' $W/ir/log $W/fo/log | awk -F: '{s+=\$2} END{print s}') = 0 ]"; fi

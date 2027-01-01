@@ -656,7 +656,13 @@ enum Request {
     },
 }
 
-fn build_direct(c: &Create) -> Result<(Direct, Value), String> {
+/// `others`: the tunnels of this server, running or not, whose addresses and ports are taken.
+fn build_direct(c: &Create, others: &[Tunnel]) -> Result<(Direct, Value), String> {
+    // A network that no tunnel here has and nothing else of this server uses.
+    let free = |n: &(Cidr, IpAddr)| {
+        !others.iter().filter_map(|t| t.direct.as_ref()).any(|d| d.address.overlaps(&n.0))
+            && discover::check_conflicts("", n.0, &[]).is_ok()
+    };
     let waits = c.settings.iter().any(|(k, v)| k == "learn_peer" && v.trim() == "true");
     let any = std::net::Ipv4Addr::UNSPECIFIED.into();
     let remote = c.remote.or(waits.then_some(any)).ok_or("the peer IP address is required")?;
@@ -688,16 +694,31 @@ fn build_direct(c: &Create) -> Result<(Direct, Value), String> {
         (None, None) if c.transport.is_vip() => {
             // The first of these networks that this server does not use.
             let all = (0..64).map(|i| discover::allocate_vip(c.role, i));
-            let free = |n: &(Cidr, IpAddr)| discover::check_conflicts("", n.0, &[]).is_ok();
             all.into_iter().find(free).ok_or("no free address range for the inside of the tunnel")?
         }
-        (None, None) => discover::allocate(c.transport, c.role, local, remote, key),
+        (None, None) => {
+            // The same at both ends, as long as they have the same tunnels; the token says it exactly.
+            let nth = |i: u32| {
+                let seed = if i == 0 { key } else { Some(1000 + i * 7919 + key.unwrap_or(0)) };
+                discover::allocate(c.transport, c.role, local, remote, seed)
+            };
+            (0..64).map(nth).find(free).unwrap_or_else(|| nth(0))
+        }
         _ => return Err("address and peer address must be given together".into()),
     };
     let mut token = None;
     let wireguard = match (c.transport, c.role) {
         (t, Role::Iran) if t.paired() => {
-            let port = c.port.or(c.transport.usual_port()).ok_or("the tunnel port is required")?;
+            // A second tunnel to the same server needs a number of its own there.
+            let clash = |p: u16| {
+                others.iter().any(|o| {
+                    let both = |udp| o.transport.holds(udp) && t.holds(udp);
+                    let same = o.transport == t || both(true) || both(false);
+                    same && o.direct.as_ref().and_then(|d| d.wireguard.as_ref()).is_some_and(|k| k.port == p)
+                })
+            };
+            let usual = c.transport.usual_port().map(|u| (u..=u16::MAX).take(1000).find(|p| !clash(*p)).unwrap_or(u));
+            let port = c.port.or(usual).ok_or("the tunnel port is required")?;
             let ((own, own_public), (theirs, their_public)) = (pki::wg_keys()?, pki::wg_keys()?);
             let mut psk = [0; 32];
             pki::random(&mut psk);
@@ -1097,7 +1118,7 @@ impl Engine {
         }
         let temporary = c.temporary.map(|s| std::time::Instant::now() + Duration::from_secs(s));
         let mut info = if c.transport.is_direct() {
-            let (d, i) = build_direct(&c)?;
+            let (d, i) = build_direct(&c, &m.values().map(|e| e.sh.config().clone()).collect::<Vec<_>>())?;
             t.direct = Some(d);
             if let Some(p) = &c.mode {
                 t.apply("mode", p)?;
