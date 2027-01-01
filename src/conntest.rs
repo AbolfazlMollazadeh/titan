@@ -209,7 +209,7 @@ struct Test {
     all: [One; LINES.len()],
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -648,7 +648,7 @@ fn server() -> Result<Arc<rustls::ServerConfig>, String> {
 
 /// Share of our packets that arrived there and of theirs that arrived here, as a word.
 /// The lower number is the better one.
-fn verdict(there: f64, here: f64) -> (u8, &'static str) {
+pub(crate) fn verdict(there: f64, here: f64) -> (u8, &'static str) {
     match there.min(here) {
         x if x >= 97.0 => (0, "GOOD"),
         x if x >= 80.0 => (1, "WEAK"),

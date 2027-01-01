@@ -22,6 +22,7 @@ pub mod pki;
 pub mod plane;
 pub mod ports;
 pub mod probe;
+pub mod protoscan;
 pub mod reverse;
 pub mod rules;
 pub mod sockdiag;

@@ -8,7 +8,9 @@ removal, and **Tunnels and connection test**, which works without the panel:
 3. *My tunnels*: status and logs, ports, start, stop, restart, delete, ping and speed through the tunnel.
 4. *Connection test*: start it on both servers, each with the address of the other. It sends 250 kB each way with UDP, ESP, GRE, ICMP, TLS, TCP, WS, HEKATON, IPIP, Bare IP, AH, EtherIP, L2TP, 6in4, SCTP, DCCP, IPComp, UDP-Lite, HIP and MPLS-in-IP
    and shows on both servers what arrived, latency, and which methods suit the line. The same without the menu: `titan conntest PEER_IP` (`--json`, `--wait SECONDS`).
-   It uses port 39517 (UDP, TCP) and 39518 (TCP) while it runs; firewalls of the servers must let these and the protocols in, or they count as blocked.
+   Next to it in the same entry, the *protocol scan* (`titan protoscan PEER_IP`, `--routing`, `--json`, `--wait SECONDS`) tries 24 IP protocol numbers in half a minute, also some that TITAN has no tunnel for.
+   `--routing` adds VRRP, PIM, RSVP, EIGRP, OSPF and IS-IS: only the number, no message a router would take. Some hosting companies watch for these; leave them out if in doubt.
+   The connection test uses port 39517 (UDP, TCP) and 39518 (TCP) while it runs; firewalls of the servers must let these and the protocols in, or they count as blocked.
 
 The commands below are what the engine offers to the panel, to scripts and for repair. All need root.
 

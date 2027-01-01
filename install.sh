@@ -4,7 +4,7 @@
 # From an unpacked release archive it uses the local files only and downloads nothing. Started without one,
 #   bash <(curl -fsSL https://raw.githubusercontent.com/AbolfazlMollazadeh/titan/main/install.sh)
 # it gets the latest release from GitHub, checks its SHA-256 and goes on from there; TITAN that is installed already is updated.
-#   TITAN_VERSION=0.1.19           this version instead of the latest one
+#   TITAN_VERSION=0.1.20           this version instead of the latest one
 #
 #   install.sh                    sets up the web panel, or upgrades (without a terminal: engine only, or upgrades)
 #   install.sh iran [OPTIONS]     web panel and engine; OPTIONS go to 'titan panel setup'

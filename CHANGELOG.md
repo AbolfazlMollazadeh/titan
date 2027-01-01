@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.20 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **Protocol scan**, in the menu under entry **0** and as `titan protoscan PEER_IP`: run on both
+  servers, it shows in half a minute which of 24 IP protocol numbers the line lets through in each
+  direction. Besides those TITAN has tunnels for it tries WESP, ENCAP, 94, IPX-in-IP, Ethernet,
+  NSH, Homa, 253 and 254; `--routing` adds VRRP, PIM, RSVP, EIGRP, OSPF and IS-IS. Both servers
+  need 0.1.20. It makes no tunnel; the numbers without one are marked.
+
 ## 0.1.19 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **Ten more Direct methods**, for lines that let only some IP protocols through: AH (51),

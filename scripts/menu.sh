@@ -290,6 +290,24 @@ join_tunnel() {
   echo "  ${D}It goes on trying. If it stays so, the line blocks this method: delete it on both servers and try another one.${Z}"
 }
 
+# Entry 0 of the main menu.
+tests_menu() {
+  ZLABEL=Back choose 'Connection test - the tunnels TITAN has, with ping and speed' \
+                     'Protocol scan - which IP protocol numbers pass, also ones without a tunnel yet'
+  case $c in 1) conn_test;; 2) proto_scan;; esac
+}
+
+# Both servers run this at the same time, like the connection test.
+proto_scan() {
+  local peer; local -a more=()
+  echo; echo "  ${B}Protocol scan${Z} ${D}- 24 IP protocol numbers, in about half a minute.${Z}"
+  echo "  ${D}Start it on BOTH servers, each with the IP of the other.${Z}"
+  ask 'IP of the OTHER server' peer; [[ -n $peer ]] || return
+  echo "  ${D}VRRP, PIM, RSVP, EIGRP, OSPF and IS-IS belong to routers. Some hosting companies watch for them. Same answer on both servers.${Z}"
+  yes 'Test these six too' && more=(--routing)
+  echo; show protoscan "$peer" "${more[@]}"
+}
+
 # Both servers run this at the same time; nothing but the address of the other one is needed.
 conn_test() {
   local peer best f
@@ -391,17 +409,17 @@ while :; do
     printf '  %s%s%s\n' "$B" "$(sed -n 's/^Address *: //p' <<<"$s")" "$Z"
     echo "  ${D}The panel does tunnels, ports, servers and tests. You can also make and manage tunnels here by hand.${Z}"
     choose_main '#Tunnels' 'Tunnels - make and manage tunnels here' 'Spoof tester - which forged sources reach the other server' '#Server' 'New password - change the web panel password' 'Restart the panel - tunnels keep running' 'Update - install the newest TITAN' 'Uninstall - remove TITAN from this server'
-    case $c in 0) conn_test;; 1) manage_tunnels;; 2) spoof_tester;; 3) "$T" panel password;; 4) show panel restart;; 5) update;; 6) remove; continue;; 7) exit 0;; esac
+    case $c in 0) tests_menu;; 1) manage_tunnels;; 2) spoof_tester;; 3) "$T" panel password;; 4) show panel restart;; 5) update;; 6) remove; continue;; 7) exit 0;; esac
   elif [[ -f $CONF/node.toml ]]; then
     dot "$E" 'This server is a node'
     echo "  ${D}Managed from the web panel on your Iran server; you can also make and manage tunnels here by hand.${Z}"
     choose_main '#Tunnels' 'Tunnels - make and manage tunnels here' 'Spoof tester - which forged sources reach the other server' '#Server' 'Panel connection - test the link to your panel' 'Leave the panel - tunnels keep running' 'Uninstall - remove TITAN from this server'
-    case $c in 0) conn_test;; 1) manage_tunnels;; 2) spoof_tester;; 3) show node test;; 4) yes 'Leave the panel?' && show node leave;; 5) remove; continue;; 6) exit 0;; esac
+    case $c in 0) tests_menu;; 1) manage_tunnels;; 2) spoof_tester;; 3) show node test;; 4) yes 'Leave the panel?' && show node leave;; 5) remove; continue;; 6) exit 0;; esac
   else
     dot "$D" 'No web panel is set up on this server'
     choose_main '#Tunnels' 'Tunnels - make and manage tunnels here' 'Spoof tester - which forged sources reach the other server' '#Server' 'Set up the web panel - this is the IRAN server' 'Connect to a panel - this is the FOREIGN server' 'Uninstall - remove TITAN from this server'
     case $c in
-      0) conn_test;;
+      0) tests_menu;;
       1) manage_tunnels;;
       2) spoof_tester;;
       3) "$T" panel setup;;
