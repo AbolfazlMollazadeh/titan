@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.15 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **The CLI tunnel menu is now organised by family, like the web panel's own groups.** Creating a
+  tunnel first asks Reverse, Direct, VIP or Spoof, then the method inside it, each with a one-line
+  note. The manager also gained *Restart* and *Ports: list and add*, next to create, status and
+  logs, start, stop and delete. Same engine as the panel; a tunnel made here is managed here.
+
 ## 0.1.14 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **The `titan` menu is now a full tunnel manager, next to the web panel.** On the Iran

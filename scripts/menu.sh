@@ -38,21 +38,38 @@ targets() {
 IRANIP() { sed -n 's/^address *= *"\(.*\)"/\1/p' "$CONF/panel.toml" 2>/dev/null | head -n1; }
 # Build one tunnel from the command line: the Iran half here, the ready command for the foreign server printed.
 make_tunnel() {
-  local tr name port fwd remote s1 s2 ip aport out rc
-  echo "  ${D}Build a tunnel without the web panel: for a foreign server the panel cannot reach.${Z}"
-  choose 'VIP ICMP (works where TCP and UDP are blocked)' \
-         'Spoof (direct, with a forged source address)' \
-         'TITAN UDP (the usual direct tunnel)' \
-         'Raw TCP (direct, carried inside TCP)' \
-         'Reverse TCP (the foreign server dials in)' \
-         'Reverse HEKATON (for long, lossy lines)' \
-         'Another protocol (type its name)'
-  case $c in
-    0) return;;
-    1) tr=vip.icmp;; 2) tr=ip.spoof;; 3) tr=ip.udp;; 4) tr=ip.rawtcp;;
-    5) tr=reverse.tcp;; 6) tr=reverse.hekaton;;
-    7) ask 'Protocol (e.g. ip.gre, vip.udp)' tr; [[ -n $tr ]] || return;;
+  local tr name port fwd remote s1 s2 ip aport out rc ZLABEL=Back
+  echo "  ${D}Make a tunnel. Set up each end on its own server; this makes the Iran end and prints the other.${Z}"
+  choose 'Reverse  - the foreign server dials in to Iran' \
+         'Direct   - Iran and the foreign server reach each other' \
+         "VIP      - TITAN's own packets, between two TITAN servers" \
+         'Spoof    - a Direct tunnel with a forged source address'
+  local fam=$c; [[ $fam -ge 1 ]] || return
+  local -a ids=() labels=()
+  case $fam in
+    1) ids=(reverse.tcp reverse.ws reverse.hekaton)
+       labels=('TCP      - TLS links kept ready, one per user connection' \
+               'WS       - WebSocket, always inside TLS' \
+               'HEKATON  - TITAN own protocol for long, lossy paths');;
+    2) ids=(ip.udp ip.rawtcp ip.icmp ip.esp ip.gre ip.ipip)
+       labels=('TITAN UDP - one UDP port, encrypted. The usual choice' \
+               'Raw TCP   - over TCP, encrypted. Where UDP is blocked' \
+               'ICMP      - inside ping messages. A fallback (not encrypted)' \
+               'ESP       - IPsec by the kernel. Needs IP protocol 50' \
+               'GRE       - known by every router (not encrypted)' \
+               'IPIP      - smallest overhead (not encrypted)');;
+    3) ids=(vip.udp vip.tcp vip.icmp vip.gre vip.ipip vip.bip)
+       labels=('UDP     - one port, passes most networks' \
+               'TCP     - one TCP port, a lost packet holds up nothing else' \
+               'ICMP    - no port at all, inside ping messages' \
+               'GRE     - where the network lets GRE through' \
+               'IPIP    - smallest header, most room for data' \
+               'Bare IP - raw IP, needs the whole protocol let through');;
+    4) tr=ip.spoof;;
   esac
+  if [[ $fam -ne 4 ]]; then
+    choose "${labels[@]}"; [[ ${c:-0} -ge 1 ]] || return; tr=${ids[c-1]}
+  fi
   ask 'A name for it (Enter = automatic)' name
   local -a nameo=(); [[ -z $name ]] || nameo=(--name "$name")
   ip=$(IRANIP); [[ -n $ip ]] || ask 'Public IP of THIS (Iran) server' ip
@@ -102,13 +119,15 @@ manage_tunnels() {
   local ZLABEL=Back pick
   while :; do
     echo; "$T" list 2>&1 | sed 's/^/  /'
-    choose 'Create a tunnel' 'Status and recent logs' 'Start a tunnel' 'Stop a tunnel' 'Delete a tunnel'
+    choose 'Create a tunnel' 'Status and recent logs' 'Ports: list and add' 'Start a tunnel' 'Stop a tunnel' 'Restart a tunnel' 'Delete a tunnel'
     case $c in
       1) make_tunnel;;
       2) pick_tunnel && { show status "$pick"; echo; show logs "$pick"; };;
-      3) pick_tunnel && show start "$pick";;
-      4) pick_tunnel && show stop "$pick";;
-      5) pick_tunnel && yes "Delete $pick" && show delete "$pick";;
+      3) pick_tunnel && { show port; local pp; ask 'Add a port (Enter to skip), e.g. 8080=443 or 2053' pp; [[ -z $pp ]] || show port add "$pick" "$pp"; };;
+      4) pick_tunnel && show start "$pick";;
+      5) pick_tunnel && show stop "$pick";;
+      6) pick_tunnel && show restart "$pick";;
+      7) pick_tunnel && yes "Delete $pick" && show delete "$pick";;
       0) return;;
     esac
     [[ ${c:-0} -ge 1 ]] && pause
