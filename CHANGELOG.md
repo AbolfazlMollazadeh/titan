@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.18 - EXPERIMENTAL, NOT PRODUCTION READY
+
+* **Find the best tunnel** stays as it was: TITAN tries the protocols between your two servers
+  and recommends one, with its reasons.
+* **A clearer menu.** The main menu is grouped into *Tests*, *Tunnels* and *Server*, with a
+  short note beside every entry; the connection test stays entry **0**.
+* **The connection test covers more paths.** It now also tries the Reverse WS and HEKATON
+  paths - ten paths in all - and after the protocol checks each path that passed gets a short
+  bandwidth probe, both ways at once, shown as DOWN/UP Mbps in the table. It is a quick guide,
+  not a promise of speed.
+
 ## 0.1.17 - EXPERIMENTAL, NOT PRODUCTION READY
 
 * **Find the best tunnel** stays as it was: TITAN tries the protocols between your two servers

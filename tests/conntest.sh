@@ -28,18 +28,19 @@ if [ $M = filtered ]; then
   m() { local n=$1; shift; TITAN_RUN=$W/$n/run TITAN_CONFIG=$W/$n/etc TITAN_BIN=$BIN MENU=$HERE/../scripts/menu.sh ns "$n" python3 -c "
 import sys,os; sys.path.insert(0,'$HERE'); import menu
 print(menu.session(dict(os.environ), $1, 60))"; }
-  S='Select: '; m fo "[('0. Connection test',None),('$S','0'),('IP of the OTHER','192.0.2.1'),('best first',None),('make the tunnel','n'),('Press Enter',''),('$S','5')]" >"$W/fo.txt" & w=$!
-  o=$(m ir "[('0. Connection test',None),('$S','0'),('IP of the OTHER','192.0.2.2'),('best first',None),('make the tunnel','y'),('IRAN server',None),('Ports for users',''),('Keep it private',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','5')]") && ok 'menu: the test leads to a tunnel with the best method' || bad "menu: $o"
+  S='Select: '; m fo "[('0. Connection test',None),('$S','0'),('IP of the OTHER','192.0.2.1'),('best first',None),('make the tunnel','n'),('Press Enter',''),('$S','6')]" >"$W/fo.txt" & w=$!
+  o=$(m ir "[('0. Connection test',None),('$S','0'),('IP of the OTHER','192.0.2.2'),('best first',None),('make the tunnel','y'),('IRAN server',None),('Ports for users',''),('Keep it private',None),('Press Enter',''),('$S','0'),('Press Enter',''),('$S','6')]") && ok 'menu: the test leads to a tunnel with the best method' || bad "menu: $o"
   rules; sed -n '/LINE/,/best/p' <<<"$o"; wait $w && ok 'the other end shows a result too' || bad "foreign: $(cat "$W/fo.txt")"
 fi
 ns fo "$BIN" --json conntest 192.0.2.1 >"$W/fo.json" & w=$!; sleep 1; check 'ends' ns ir "$BIN" --json conntest 192.0.2.2 </dev/null
 ns fo true; wait $w
 check 'foreign result' test -s "$W/fo.json"
 if [ $M = open ]; then
-  check 'an open line: all eight good' is fo 'all(r["result"]=="GOOD" for r in d.values()) and len(L)==8-sum(r["note"] is not None for r in d.values())'
+  check 'an open line: all ten good' is fo 'all(r["result"]=="GOOD" for r in d.values()) and len(L)==10-sum(r["note"] is not None for r in d.values())'
+  check 'bandwidth measured' is fo 'all(r["down_mbps"] is not None and r["up_mbps"] is not None for r in d.values())'
   [ -z "$DELAY" ] && skip 'no netem here' || check 'the time of the way is right' is fo 'all(38<r["rtt_ms"]<60 for r in d.values())'
 else
-  check 'TCP, TLS and UDP freeze' is fo 'all(d[k]["to_other"]>=d[k]["from_other"]<10 and not d[k]["usable"] for k in ("TCP","TLS","UDP"))'
+  check 'TCP, TLS, WS, HEKATON and UDP freeze' is fo 'all(d[k]["to_other"]>=d[k]["from_other"]<10 and not d[k]["usable"] for k in ("TCP","TLS","WS","HEKATON","UDP"))'
   check 'blocked, one way, lossy' is fo '[d[k]["result"] for k in ("IPIP","Bare IP","GRE")]==["BLOCKED","ONE WAY ONLY","WEAK"]'
   check 'ESP and ICMP recommended before GRE' is fo '[x for x in L if x!="ESP"]==["ICMP","GRE"] and (d["ESP"]["note"] or L[0]=="ESP")'
 fi

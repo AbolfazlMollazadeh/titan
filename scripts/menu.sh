@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# What `titan` shows. Tunnels, ports, servers, tests and logs are in the web panel; here is only what
-# cannot be done there: its address, a lost password, update and removal.
+# What `titan` shows: a clear menu for tunnels, tests and this server.
+# The spoof tester lives here only, not in the web panel.
 set -u
 T=${TITAN_BIN:-/usr/local/bin/titan}
 CONF=${TITAN_CONFIG:-/etc/titan}
@@ -17,29 +17,35 @@ dot()   { printf '  %s●%s %s\n' "$1" "$Z" "$2"; }
 section() { printf '\n  %s%s%s\n  %s%s%s\n' "$B" "$1" "$Z" "$D" '----------------------------------------' "$Z"; }
 # One aligned summary row: label padded, value after it.
 row()   { printf '    %-22s %s\n' "$1" "$2"; }
+# One menu line: "Name - what it does", aligned in two columns.
+item() { local n=$1 l=$2; if [[ $l == *' - '* ]]; then printf '  %d. %-26s %s%s%s\n' "$n" "${l%% - *}" "$D" "${l#* - }" "$Z"; else printf '  %d. %s\n' "$n" "$l"; fi; }
 # choose LABEL... ; the answer is in $c. In submenus 0 is Back.
 choose() {
   local x i=0; echo
-  for x in "$@"; do i=$((i + 1)); printf '  %d. %s\n' $i "$x"; done; printf '  0. %s\n\n' "${ZLABEL:-Exit}"
+  for x in "$@"; do i=$((i + 1)); item $i "$x"; done; printf '  0. %s\n\n' "${ZLABEL:-Exit}"
   while :; do
-    ask 'Select' c; [[ -z $c && -n ${CHOOSE_ENTER:-} ]] && { c=1; return; }
+    ask 'Select a number' c; [[ -z $c && -n ${CHOOSE_ENTER:-} ]] && { c=1; return; }
     [[ $c =~ ^[0-9]$ ]] && ((c <= $#)) && return
-    printf '  %sEnter a number between 0 and %d.%s\n' "$R" $# "$Z"
+    printf '  %sPlease enter a number between 0 and %d.%s\n' "$R" $# "$Z"
   done
 }
-# The main menu: 0 is always the connection test, then LABEL... from 1,
-# and Exit is the last number. The answer is in $c; 0 never exits here.
+# The main menu: 0 is always the connection test, then LABEL... from 1
+# ("#Title" is a section header, not numbered), Exit is the last number.
+# The answer is in $c; 0 never exits here.
 choose_main() {
-  local x i=0 n=$(($# + 1)); echo
-  printf '  0. %s\n' 'Connection test: what works between the two servers?'
-  echo
-  for x in "$@"; do i=$((i + 1)); printf '  %d. %s\n' $i "$x"; done
+  local x i=0 n=1; echo
+  section 'Tests'
+  item 0 'Connection test - what works between the two servers?'
+  for x in "$@"; do
+    if [[ $x == '#'* ]]; then section "${x#\#}"; continue; fi
+    i=$((i + 1)); n=$((n + 1)); item $i "$x"
+  done
   printf '  %s%s%s\n' "$D" '----------------------------------------' "$Z"
   printf '  %d. %s\n\n' $n 'Exit'
   while :; do
-    ask 'Select' c
+    ask 'Select a number' c
     [[ $c =~ ^[0-9]$ ]] && ((c <= n)) && return
-    printf '  %sEnter a number between 0 and %d.%s\n' "$R" $n "$Z"
+    printf '  %sPlease enter a number between 0 and %d.%s\n' "$R" $n "$Z"
   done
 }
 
@@ -56,8 +62,25 @@ ask_ips() { local v x ok; while :; do ask "$1" v; v=${v//[[:space:]]/}; [[ $v ==
   ok=1; [[ -n $v ]] || ok=0; local IFS=,; for x in $v; do is_ipv4 "$x" || ok=0; done; unset IFS
   ((ok)) && { printf -v "$2" '%s' "$v"; return 0; }
   printf '  %sGive IPv4 addresses like 198.51.100.1 or 198.51.100.1,198.51.100.2 (0 = back).%s\n' "$R" "$Z"; done; }
+# ask_number PROMPT DEFAULT MIN MAX VAR: Enter = default, 0 = back.
+ask_number() { local v; while :; do ask "$1 (Enter = $2)" v; v=${v//[[:space:]]/}; v=${v:-$2}
+  [[ $v == 0 ]] && return 1
+  [[ $v =~ ^[0-9]+$ ]] && ((10#$v >= $3 && 10#$v <= $4)) && { printf -v "$5" '%s' "$((10#$v))"; return 0; }
+  printf '  %sPlease enter a number between %d and %d (0 = back).%s\n' "$R" "$3" "$4" "$Z"; done; }
+# ask_token VAR: the same word on both servers; Enter = titan, 0 = back.
+ask_token() { local v; while :; do ask 'Test word, same on both servers (Enter = titan)' v; v=${v//[[:space:]]/}; v=${v:-titan}
+  [[ $v == 0 ]] && return 1
+  [[ $v =~ ^[A-Za-z0-9_-]+$ ]] && { printf -v "$1" '%s' "$v"; return 0; }
+  printf '  %sLetters, numbers, - and _ only, no spaces (0 = back).%s\n' "$R" "$Z"; done; }
+# ask_sources VAR: forged IPv4 addresses, one, a list, or a small range like 198.51.100.0/30.
+ask_sources() { local v x ip bits ok; while :; do
+  ask 'Forged source IPs to test, e.g. 198.51.100.1 or 198.51.100.0/30' v; v=${v//[[:space:]]/}; [[ $v == 0 ]] && return 1
+  ok=1; [[ -n $v ]] || ok=0; local IFS=,; for x in $v; do ip=${x%%/*}; is_ipv4 "$ip" || ok=0
+    if [[ $x == */* ]]; then bits=${x#*/}; [[ $bits =~ ^[0-9]+$ ]] && ((bits >= 24 && bits <= 32)) || ok=0; fi; done; unset IFS
+  ((ok)) && { printf -v "$1" '%s' "$v"; return 0; }
+  printf '  %sIPv4 addresses like 198.51.100.1, a list with commas, or a range /24 to /32 (0 = back).%s\n' "$R" "$Z"; done; }
 # ask_ports VAR: Enter = 443
-ask_ports() { local v x ok; while :; do ask 'Forwarded ports (Enter = 443), e.g. 443, 8080=80 or 5000-5010/udp' v; v=${v//[[:space:]]/}; v=${v:-443}
+ask_ports() { local v x ok; while :; do ask 'Ports for users, forwarded through the tunnel (Enter = 443), e.g. 443, 8080=80 or 5000-5010/udp' v; v=${v//[[:space:]]/}; v=${v:-443}
   [[ $v == 0 ]] && return 1
   ok=1; [[ $v =~ ^[0-9]+(-[0-9]+)?(=[0-9]+(-[0-9]+)?)?(/(tcp|udp|both))?(,[0-9]+(-[0-9]+)?(=[0-9]+(-[0-9]+)?)?(/(tcp|udp|both))?)*$ ]] || ok=0
   if ((ok)); then local IFS=',=-/'; for x in $v; do [[ $x =~ ^[0-9]+$ ]] && ((10#$x < 1 || 10#$x > 65535)) && ok=0; done; unset IFS; fi
@@ -65,7 +88,7 @@ ask_ports() { local v x ok; while :; do ask 'Forwarded ports (Enter = 443), e.g.
   printf '  %sPorts look like 443 or 443,2053 or 8080=80, each 1-65535 (0 = back).%s\n' "$R" "$Z"; done; }
 # ask_tunnel_port DEFAULT VAR: the port between the two servers, as in the panel.
 # Enter = the panel default (a free one is found if it is taken); 0 = back.
-ask_tunnel_port() { local v; while :; do ask "Tunnel port (Enter = $1)" v; v=${v//[[:space:]]/}; v=${v:-$1}
+ask_tunnel_port() { local v; while :; do ask "Tunnel port, between the two servers only (Enter = $1)" v; v=${v//[[:space:]]/}; v=${v:-$1}
   [[ $v == 0 ]] && return 1
   [[ $v =~ ^[0-9]+$ ]] && ((10#$v >= 1 && 10#$v <= 65535)) && { printf -v "$2" '%s' "$((10#$v))"; return 0; }
   printf '  %sA tunnel port is a number 1-65535 (0 = back).%s\n' "$R" "$Z"; done; }
@@ -259,8 +282,8 @@ join_tunnel() {
 # Both servers run this at the same time; nothing but the address of the other one is needed.
 conn_test() {
   local peer best f
-  echo; echo "  ${B}Connection test${Z} ${D}- which protocols does the line between your two servers let through?${Z}"
-  echo "  ${D}Start it on BOTH servers, each with the IP of the other. It waits until both are there, then takes 15 seconds.${Z}"
+  echo; echo "  ${B}Connection test${Z} ${D}- which protocols does the line let through, and how fast is each?${Z}"
+  echo "  ${D}Start it on BOTH servers, each with the IP of the other. It waits until both are there, then takes about 40 seconds and shows the bandwidth of each protocol.${Z}"
   ask 'IP of the OTHER server' peer; [[ -n $peer ]] || return
   f=$(mktemp); echo
   "$T" conntest "$peer" 2>&1 | tee "$f" | sed -u 's/^/  /'
@@ -268,6 +291,51 @@ conn_test() {
   [[ -n $best ]] || return
   echo; echo "  ${D}On the foreign server you are done here: answer N, then paste the code of the Iran server.${Z}"
   yes "Is this the IRAN server, and make the tunnel with $best now?" && make_tunnel "$best" "$peer"
+}
+
+# Spoof tester: do forged-source packets, in all six shapes, reach the other
+# server? CLI only, by design not in the web panel. Receiver first, then sender.
+spoof_tester() {
+  local ZLABEL=Back port window token target sources attempts
+  section 'Spoof tester'
+  echo "  ${D}Checks which forged source addresses and packet shapes reach the other server.${Z}"
+  echo "  ${D}Two steps: start the RECEIVER on the other server first, then the SENDER here.${Z}"
+  echo "  ${D}Use the same port and test word on both servers. The result table is on the receiver.${Z}"
+  choose 'Receiver - run this FIRST, on the other server; it waits and shows the result' \
+         'Sender - run this SECOND, on this server; it sends the test packets'
+  case $c in
+    0) return;;
+    1) ask_number 'Test port' 51820 1 65535 port || return
+       ask_number 'Wait how many seconds for the sender' 30 5 600 window || return
+       ask_token token || return
+       section 'Receiver - check, then start'
+       row 'Role:' 'receiver (start this first)'
+       row 'Test port:' "$port"
+       row 'Waiting:' "$window seconds"
+       row 'Test word:' "$token"
+       echo; echo "  ${D}Then, on the other server: titan -> Spoof tester -> Sender, same port and test word.${Z}"
+       yes 'Start waiting now' || { echo '  Nothing was started.'; return; }
+       echo; show spoof-check receiver --port "$port" --window "$window" --token "$token"
+       echo "  ${D}PASS = that source and shape got through well. weak = some arrived, many were lost.${Z}"
+       echo "  ${D}Not listed = nothing arrived: the line drops that source or shape.${Z}";;
+    2) ask_ip 'Real IP of the OTHER server (where the receiver waits)' target || return
+       ask_sources sources || return
+       ask_number 'Test port' 51820 1 65535 port || return
+       ask_number 'Test packets per source and shape' 20 1 200 attempts || return
+       ask_token token || return
+       section 'Sender - check, then send'
+       row 'Role:' 'sender (receiver must already be waiting)'
+       row 'Other server:' "$target"
+       row 'Forged sources:' "$sources"
+       row 'Shapes:' 'all six: udp, tcp, icmp, ipip, gre, esp'
+       row 'Test port:' "$port"
+       row 'Packets each:' "$attempts"
+       row 'Test word:' "$token"
+       echo
+       yes 'Send the test packets now' || { echo '  Nothing was sent.'; return; }
+       echo; show spoof-check sender --target "$target" --sources "$sources" --port "$port" --attempts "$attempts" --token "$token"
+       echo "  ${D}Done here. Read the PASS / weak table on the receiver server.${Z}";;
+  esac
 }
 
 my_tunnels() {
@@ -278,7 +346,7 @@ my_tunnels() {
   local i=0 n; for n in "${names[@]}"; do i=$((i + 1)); printf '  %d. %s\n' $i "$n"; done; echo
   ask 'Which one (Enter = back)' n; [[ $n =~ ^[0-9]{1,4}$ ]] && ((10#$n >= 1 && 10#$n <= ${#names[@]})) || return
   n=${names[10#$n-1]}
-  choose 'Status and logs' 'Add a port' Start Stop Restart Delete 'Ping through the tunnel' 'Speed test'
+  choose 'Status and logs - is it connected, and what happened' 'Add a port - forward one more user port' 'Start - turn this tunnel on' 'Stop - turn this tunnel off' 'Restart - off and on again' 'Delete - remove this tunnel' 'Ping - delay through the tunnel' 'Speed test - measure between the two servers'
   case $c in
     1) show status "$n"; echo; show logs "$n";;
     2) ask 'Port, e.g. 2053 or 8080=443' p; [[ -z $p ]] || show port add "$n" "$p";;
@@ -295,7 +363,7 @@ manage_tunnels() {
   while :; do
     section 'Tunnels'
     show list
-    ZLABEL=Back choose 'This is the IRAN server: make a tunnel, get a code' 'This is the FOREIGN server: paste the code' 'My tunnels: status, ports, speed, start, stop, delete'
+    ZLABEL=Back choose 'Make a tunnel - this is the IRAN server; you get a code for the other end' 'Join a tunnel - this is the FOREIGN server; paste the code from Iran' 'My tunnels - status, ports, speed, start, stop, delete'
     case $c in 1) make_tunnel;; 2) join_tunnel;; 3) my_tunnels;; 0) return;; esac
     pause
   done
@@ -311,22 +379,23 @@ while :; do
     if grep -q '^State.*running' <<<"$s"; then dot "$E" 'The web panel is running'; else dot "$R" 'The web panel is not running'; fi
     printf '  %s%s%s\n' "$B" "$(sed -n 's/^Address *: //p' <<<"$s")" "$Z"
     echo "  ${D}The panel does tunnels, ports, servers and tests. You can also make and manage tunnels here by hand.${Z}"
-    choose_main 'Tunnels' 'New password' 'Restart the panel (tunnels go on)' Update Uninstall
-    case $c in 0) conn_test;; 1) manage_tunnels;; 2) "$T" panel password;; 3) show panel restart;; 4) update;; 5) remove; continue;; 6) exit 0;; esac
+    choose_main '#Tunnels' 'Tunnels - make and manage tunnels here' 'Spoof tester - which forged sources reach the other server' '#Server' 'New password - change the web panel password' 'Restart the panel - tunnels keep running' 'Update - install the newest TITAN' 'Uninstall - remove TITAN from this server'
+    case $c in 0) conn_test;; 1) manage_tunnels;; 2) spoof_tester;; 3) "$T" panel password;; 4) show panel restart;; 5) update;; 6) remove; continue;; 7) exit 0;; esac
   elif [[ -f $CONF/node.toml ]]; then
     dot "$E" 'This server is a node'
     echo "  ${D}Managed from the web panel on your Iran server; you can also make and manage tunnels here by hand.${Z}"
-    choose_main 'Tunnels' 'Test the connection to the panel' 'Leave the panel (tunnels stay)' Uninstall
-    case $c in 0) conn_test;; 1) manage_tunnels;; 2) show node test;; 3) yes 'Leave the panel?' && show node leave;; 4) remove; continue;; 5) exit 0;; esac
+    choose_main '#Tunnels' 'Tunnels - make and manage tunnels here' 'Spoof tester - which forged sources reach the other server' '#Server' 'Panel connection - test the link to your panel' 'Leave the panel - tunnels keep running' 'Uninstall - remove TITAN from this server'
+    case $c in 0) conn_test;; 1) manage_tunnels;; 2) spoof_tester;; 3) show node test;; 4) yes 'Leave the panel?' && show node leave;; 5) remove; continue;; 6) exit 0;; esac
   else
     dot "$D" 'No web panel is set up on this server'
-    choose_main 'Tunnels' 'Set up the web panel here (Iran server)' 'Connect this server to a panel (foreign server)' Uninstall
+    choose_main '#Tunnels' 'Tunnels - make and manage tunnels here' 'Spoof tester - which forged sources reach the other server' '#Server' 'Set up the web panel - this is the IRAN server' 'Connect to a panel - this is the FOREIGN server' 'Uninstall - remove TITAN from this server'
     case $c in
       0) conn_test;;
       1) manage_tunnels;;
-      2) "$T" panel setup;;
-      3) echo '  In the panel: Nodes, Add node, "TITAN is installed there already".'; ask 'Code' n; [[ -z $n ]] || printf '%s\n' "$n" | "$T" node join - 2>&1 | sed 's/^/  /';;
-      4) remove; continue;; 5) exit 0;;
+      2) spoof_tester;;
+      3) "$T" panel setup;;
+      4) echo '  In the panel: Nodes, Add node, "TITAN is installed there already".'; ask 'Code' n; [[ -z $n ]] || printf '%s\n' "$n" | "$T" node join - 2>&1 | sed 's/^/  /';;
+      5) remove; continue;; 6) exit 0;;
     esac
   fi
   pause
